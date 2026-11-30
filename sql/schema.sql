@@ -40,8 +40,11 @@ CREATE TABLE devices (
   sw_uplink     TINYINT UNSIGNED NULL,        -- Port, über den der Switch selbst angebunden ist
   sw_driver     VARCHAR(32) NULL,             -- Abfrage-Treiber, z. B. netgear_plus
   sw_info       TEXT NULL,                    -- Modell, Firmware, Check (JSON)
+  smart_key     CHAR(64) NULL,                -- Schlüssel des Festplatten-Agenten netmon-smart
+  smart_push    DATETIME NULL,                -- letzte Meldung des Agenten
   INDEX idx_ip (ip),
   INDEX idx_parent (parent_id),
+  UNIQUE INDEX idx_smart_key (smart_key),
   CONSTRAINT fk_dev_parent FOREIGN KEY (parent_id) REFERENCES devices(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
@@ -52,7 +55,7 @@ ALTER TABLE zones
 CREATE TABLE device_events (
   id          BIGINT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
   device_id   INT UNSIGNED NOT NULL,
-  event       ENUM('neu','online','offline','ip_wechsel','port') NOT NULL,
+  event       ENUM('neu','online','offline','ip_wechsel','port','smart') NOT NULL,
   old_ip      INT UNSIGNED NULL,
   new_ip      INT UNSIGNED NULL,
   info        VARCHAR(80) NULL,               -- z. B. „Port 3: Link weg“
@@ -192,4 +195,50 @@ CREATE TABLE dev_metrics (
   PRIMARY KEY (device_id, k, ts),
   INDEX idx_ts (ts),
   CONSTRAINT fk_dm_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Festplatten (SMART): eine Zeile je Platte, erkannt an Modell + Seriennummer
+CREATE TABLE IF NOT EXISTS smart_disks (
+  id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
+  device_id   INT UNSIGNED NOT NULL,
+  ident       VARCHAR(160) NOT NULL UNIQUE,
+  serial      VARCHAR(64)  NULL,
+  model       VARCHAR(96)  NULL,
+  family      VARCHAR(96)  NULL,
+  firmware    VARCHAR(32)  NULL,
+  capacity    BIGINT UNSIGNED NULL,
+  protocol    VARCHAR(8)   NULL,
+  dev         VARCHAR(64)  NULL,
+  name        VARCHAR(64)  NULL,
+  retired     TINYINT(1)   NOT NULL DEFAULT 0,
+  standby     TINYINT(1)   NOT NULL DEFAULT 0,
+  stale       TINYINT(1)   NOT NULL DEFAULT 0,
+  state       ENUM('ok','warn','bad') NOT NULL DEFAULT 'ok',
+  state_info  VARCHAR(160) NULL,
+  attrs       MEDIUMTEXT   NULL,
+  baseline    TEXT         NULL,
+  first_seen  DATETIME     NOT NULL,
+  last_seen   DATETIME     NOT NULL,
+  last_read   DATETIME     NULL,
+  INDEX idx_dev (device_id),
+  CONSTRAINT fk_sd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Festplatten: Messwerte je Meldung des Agenten
+CREATE TABLE IF NOT EXISTS smart_readings (
+  disk_id     INT UNSIGNED NOT NULL,
+  ts          DATETIME     NOT NULL,
+  health      TINYINT      NULL,
+  temp        SMALLINT     NULL,
+  poh         INT UNSIGNED NULL,
+  realloc     INT UNSIGNED NULL,
+  pending     INT UNSIGNED NULL,
+  uncorr      INT UNSIGNED NULL,
+  crc         INT UNSIGNED NULL,
+  media_err   INT UNSIGNED NULL,
+  used_pct    SMALLINT UNSIGNED NULL,
+  spare       SMALLINT UNSIGNED NULL,
+  PRIMARY KEY (disk_id, ts),
+  INDEX idx_ts (ts),
+  CONSTRAINT fk_sr_disk FOREIGN KEY (disk_id) REFERENCES smart_disks(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

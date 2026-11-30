@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.20.1 – 2026-11-30
+
+- Paket neu zusammengestellt: 1.20.0 war unvollständig im Umlauf (App-Dateien außerhalb von `netmon/`, dazu fehlten
+  `sql/migrate-v13.sql`, die neue `install.sh` und `VERSION`). Wer 1.20.0 eingespielt hat: dieses Paket komplett über
+  das alte entpacken, dann `sudo bash install.sh`.
+- `netmon/collector/.htaccess` (Sperre der Cron-Skripte im Browser) wieder im Paket.
+- `sql/schema.sql` enthält jetzt die Festplatten-Tabellen; `sql/migrate-v13.sql` zum Einspielen von Hand.
+- Keine Änderung am Programm gegenüber 1.20.0.
+
+## 1.20.0 – 2026-11-30
+
+- **Neuer Reiter „Platten“: Festplatten überwachen (SMART).** Ein kleiner Agent (`netmon-smart`, Shell-Skript für
+  sh/bash/busybox) auf jedem Rechner mit Platten liest stündlich alle Platten mit `smartctl` aus und schickt die Werte an
+  netmon (`smart_push.php`) – mit eigenem Schlüssel je Rechner, netmon braucht keinen SSH-Zugang.
+  **Schlafende Platten werden nicht geweckt** (`smartctl -n standby`).
+- Einrichten mit einem Befehl: Platten → „+ Agent einrichten“ → Rechner wählen → Befehl kopieren und dort einfügen.
+  Installiert bei Bedarf `smartmontools`, legt `/etc/netmon-smart.conf` und `/etc/cron.d/netmon-smart` an und meldet sofort.
+- Versteht smartctl-JSON (ab 7.0) und die Textausgabe älterer Versionen (NAS-Firmware); SATA, NVMe, SAS, USB-Gehäuse.
+- **Ampel je Platte:** rot bei wartenden/unlesbaren Sektoren oder FAILED, gelb bei ersetzten Sektoren, neuen
+  Übertragungsfehlern (CRC, meist Kabel) oder zu hoher Temperatur, grau wenn der Agent sich nicht mehr meldet.
+- **Ereignis „Platte“**, sobald ein Zähler steigt (z. B. „wartende Sektoren 0→5“), bei FAILED, Überhitzung, neuer Platte
+  oder fehlender Meldung.
+- Platten-Dialog: Verlauf von Fehlerzählern und Temperatur, alle Attribute, eigener Name, Schalter „Ausgemustert“.
+  Platten werden an Modell + Seriennummer erkannt und behalten ihren Verlauf, auch wenn sie den Rechner wechseln.
+- Neue Einstellungen: „Zu warm ab“ (`smart_temp_max`, 55 °C), „Agent meldet sich nicht“ (`smart_stale_hours`, 3 Stunden),
+  Aufbewahrung „Festplatten-Verlauf“ (`keep_smart_days`, 730 Tage).
+- Datenbank Version 13 (Tabellen `smart_disks`, `smart_readings`; Spalten `devices.smart_key`, `devices.smart_push`),
+  wird automatisch ergänzt.
+
 ## 1.19.1 – 2026-11-22
 
 - **Fester LibreSpeed-Server** wählbar (Einstellungen → LibreSpeed-Server, neue Einstellung `librespeed_server`):

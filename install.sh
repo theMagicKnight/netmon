@@ -393,4 +393,5 @@ ${INET_URL:+  Aus dem Internet: $INET_URL   (Router: Port 80 und 443 auf diesen 
 }
   Geräte-Abfrage (Switches, FritzBox, Access Points): Gerät öffnen → Einstellungen → Treiber + Passwort.
   TP-Link-Access-Points brauchen zusätzlich Python, siehe LIESMICH.md „Python für TP-Link“.
+  Festplatten (SMART): Reiter Platten → „+ Agent einrichten“ → Befehl auf dem Rechner mit den Platten einfügen.
 HINTS

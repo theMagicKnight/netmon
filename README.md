@@ -58,6 +58,9 @@ A **simple view** with an internet traffic light and big buttons is made for fam
 - **Repeaters with MAC masquerading** (e.g. FRITZ!Repeater on a third-party router) are detected automatically –
   the devices behind them get their own entries
 - **Connection suggestions** from switch port descriptions and the FritzBox host list
+- **Disk health (SMART):** a small agent (`netmon-smart`, sh/busybox) on every machine with disks sends `smartctl` values
+  hourly – traffic light per disk, an event as soon as an error counter rises, history and all attributes; sleeping
+  disks are never woken. Understands smartctl JSON and the text output of old NAS firmware; SATA, NVMe, USB enclosures
 - **Analysis package**: one click collects a device's web pages (no passwords) to build a driver for a new model
 - **Remote access:** Tailscale subnet router (`--with-tailscale`) or from the internet with your own domain,
   Strato DynDNS and Let's Encrypt (`--with-internet`); login lock after repeated wrong passwords
@@ -96,6 +99,8 @@ netmon/            web app – everything in one folder (incl. config.php)
   index.php        full ("pro") view          schnell.php   simple view
   collector/       cron scripts (scan, speedtest, device polling, leds.php, port.php) – CLI only
   collector/drivers/  one file per device family, each names its sources in the header
+  agent/           netmon-smart.sh – disk agent, downloaded by the machines that report their disks
+  smart_push.php   receives the agent's reports (authenticated by a per-machine key)
 sql/               schema and migrations
 docs/              handbook (German) and screenshots
 install.sh         installer / updater

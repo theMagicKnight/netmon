@@ -1,6 +1,6 @@
 # netmon – Handbuch
 
-Stand: Version 1.18 · Oktober 2026
+Stand: Version 1.20 · November 2026
 
 netmon zeigt dir dein Heimnetz auf einen Blick: welche Geräte da sind, wo sie hängen, wie schnell die Leitungen
 laufen, was der Internetanschluss leistet – und lässt dich Switches, Router und Access Points direkt abfragen und
@@ -21,14 +21,15 @@ steuern. Es läuft auf jedem kleinen Linux-Rechner mit Apache, PHP und MariaDB, 
 5. [Die Oberfläche](#5-die-oberfläche)
 6. [Geräte abfragen (Treiber)](#6-geräte-abfragen-treiber)
 7. [Steuern: LEDs, Ports, Router, einfache Ansicht](#7-steuern-leds-ports-router-einfache-ansicht)
-8. [Fernzugriff mit Tailscale](#8-fernzugriff-mit-tailscale)
-9. [Empfehlung: IP-Plan fürs Heimnetz](#9-empfehlung-ip-plan-fürs-heimnetz)
-10. [Einstellungen](#10-einstellungen)
-11. [Befehle für die Kommandozeile](#11-befehle-für-die-kommandozeile)
-12. [Fehlersuche](#12-fehlersuche)
-13. [Technik: Aufbau, Dateien, Datenbank](#13-technik-aufbau-dateien-datenbank)
-14. [Neue Geräte anlernen](#14-neue-geräte-anlernen)
-15. [Quellen und Danksagung](#15-quellen-und-danksagung)
+8. [Festplatten überwachen (SMART)](#8-festplatten-überwachen-smart)
+9. [Fernzugriff mit Tailscale](#9-fernzugriff-mit-tailscale)
+10. [Empfehlung: IP-Plan fürs Heimnetz](#10-empfehlung-ip-plan-fürs-heimnetz)
+11. [Einstellungen](#11-einstellungen)
+12. [Befehle für die Kommandozeile](#12-befehle-für-die-kommandozeile)
+13. [Fehlersuche](#13-fehlersuche)
+14. [Technik: Aufbau, Dateien, Datenbank](#14-technik-aufbau-dateien-datenbank)
+15. [Neue Geräte anlernen](#15-neue-geräte-anlernen)
+16. [Quellen und Danksagung](#16-quellen-und-danksagung)
 
 ---
 
@@ -88,8 +89,8 @@ Beim ersten Aufruf legst du dort dein Admin-Konto an.
 | `--speedtest-every 60` | Speedtest-Intervall in Minuten (10, 15, 20, 30, 60, 120, 180, 360, 720, 1440) |
 | `--speedtest-tool ookla` | Speedtest-Programm: `librespeed` (Standard) oder `ookla` |
 | `--zones sql/zones-beispiel.sql` | Beispiel-Bereiche einspielen |
-| `--with-tailscale` | Fernzugriff einrichten (siehe [Kapitel 8](#8-fernzugriff-mit-tailscale)) |
-| `--with-internet` | netmon aus dem Internet erreichbar machen: Strato-DynDNS + HTTPS (siehe [8.4](#84-ohne-tailscale-aus-dem-internet-dyndns--https)) |
+| `--with-tailscale` | Fernzugriff einrichten (siehe [Kapitel 9](#9-fernzugriff-mit-tailscale)) |
+| `--with-internet` | netmon aus dem Internet erreichbar machen: Strato-DynDNS + HTTPS (siehe [9.4](#94-ohne-tailscale-aus-dem-internet-dyndns--https)) |
 
 ### Von Hand (FTP + phpMyAdmin)
 
@@ -118,6 +119,10 @@ cd ~/netmon && git pull && sudo bash install.sh
   ```bash
   sudo mysqldump -u root -p netmon > ~/netmon-backup-$(date +%F).sql
   ```
+
+**Mit dem ZIP-Paket statt git:** das ZIP **komplett** über den bisherigen Ordner entpacken, sodass `install.sh`, `sql/`,
+`docs/` und der Ordner `netmon/` wieder nebeneinander liegen. Nicht nur den Ordner `netmon/` kopieren und nicht seinen
+Inhalt eine Ebene höher – sonst findet `install.sh` die neuen Dateien nicht. Prüfen: `cat VERSION` zeigt die neue Version.
 
 Wer von Hand installiert hat: Ordner `netmon/` erneut hochladen – im Paket ist nie eine `config.php`.
 Für Datenbank-Änderungen von Hand liegen `sql/migrate-vN.sql` bei (sonst macht netmon das selbst).
@@ -214,7 +219,8 @@ Klick auf ein Gerät öffnet den Dialog:
   Gleichmäßiger wird es mit einem festen Server unter *Einstellungen → LibreSpeed-Server*: Nummer aus
   `librespeed-cli --list`, z. B. 50 = Frankfurt (Clouvider); 0 = automatisch.
 - **Ereignisse:** neu, offline, wieder online, IP-Wechsel, Port-Änderungen (Link da/weg, Tempo, gesperrt/freigegeben),
-  DSL-Neusynchronisation.
+  DSL-Neusynchronisation, Festplatten (Fehlerzähler steigt, zu warm, Agent stumm).
+- **Platten:** Festplatten aller Rechner mit Agent, Ampel je Platte – siehe [Kapitel 8](#8-festplatten-überwachen-smart).
 - **Geräte:** Tabelle aller Geräte, filterbar.
 
 | Internet & DSL (FRITZ!Box) | Speedtest |
@@ -424,12 +430,92 @@ in ihrem Heimnetz). Geht nur über die FritzBox selbst, nicht über einen Repeat
 
 ---
 
-## 8. Fernzugriff mit Tailscale
+## 8. Festplatten überwachen (SMART)
+
+Festplatten kündigen ihren Ausfall meist Wochen vorher an: Erst tauchen einzelne Sektoren auf, die sich nicht mehr
+lesen lassen, dann ersetzt die Platte sie durch Reserve-Sektoren. Diese Zähler stehen in den SMART-Werten der Platte.
+netmon sammelt sie im Reiter **Platten** und meldet sich, sobald einer davon steigt.
+
+### 8.1 So funktioniert es
+
+- Auf jedem Rechner mit Platten (Linux-Server, Raspberry Pi, NAS mit SSH) läuft ein kleiner **Agent**, `netmon-smart`.
+  Er liest stündlich alle Platten mit `smartctl` aus und schickt die Werte an netmon (`smart_push.php`).
+- Jeder Rechner hat einen **eigenen Schlüssel**. netmon braucht keinen SSH-Zugang und kein Passwort für den Rechner.
+  Gespeichert wird nur eine Prüfsumme des Schlüssels.
+- **Schlafende Platten werden nicht geweckt.** Der Agent fragt mit `smartctl -n standby`. Eine Platte im Ruhezustand
+  steht dann als „schläft“ in der Liste und behält ihre letzten Werte.
+- Der Agent ist ein Shell-Skript für `sh`, `bash` und `busybox`. Er versteht die JSON-Ausgabe neuer `smartctl`-Versionen
+  (ab 7.0) und die Textausgabe älterer Versionen, wie sie auf NAS-Firmware üblich sind. SATA, NVMe, SAS und die meisten
+  USB-Gehäuse werden erkannt.
+- Platten werden an **Modell + Seriennummer** erkannt. Baust du eine Platte in einen anderen Rechner um, behält sie
+  ihren Verlauf.
+
+### 8.2 Agent einrichten
+
+1. Im Reiter **Platten** auf **+ Agent einrichten** klicken (nur Admin).
+2. Den Rechner wählen, in dem die Platten stecken, und **Schlüssel erzeugen**.
+3. Den angezeigten Befehl auf diesem Rechner einfügen (es gibt ihn mit `curl` und mit `wget`). Er lädt den Agenten von
+   netmon herunter, installiert bei Bedarf `smartmontools`, legt `/etc/netmon-smart.conf` und
+   `/etc/cron.d/netmon-smart` an und meldet sofort zum ersten Mal.
+
+Der Schlüssel wird nur in diesem Moment angezeigt. Neu erzeugen ersetzt ihn; der alte gilt dann nicht mehr.
+
+**WD My Cloud (z. B. PR2100) und andere NAS:** per SSH als `root` anmelden und den Befehl **ohne `sudo`** einfügen.
+Manche WD-Firmware vergisst `/etc/cron.d` bei einem Neustart. Das siehst du an der grauen Ampel – dann den Befehl einfach
+noch einmal ausführen.
+
+Befehle für den Agenten auf dem Rechner:
+
+| Befehl | Wirkung |
+|---|---|
+| `sudo netmon-smart` | jetzt melden (macht der Cron stündlich) |
+| `sudo netmon-smart --test` | nur anzeigen, was gemeldet würde, nichts senden |
+| `sudo netmon-smart --uninstall` | Cron und Konfiguration entfernen |
+
+Findet `smartctl --scan-open` eine Platte nicht (manche USB-Gehäuse), trägst du die Geräte selbst in
+`/etc/netmon-smart.conf` ein:
+
+```
+DEVICES="/dev/sda -d sat;/dev/sdb -d sat"
+```
+
+### 8.3 Ampel und Ereignisse
+
+| Farbe | Bedeutung |
+|---|---|
+| grün | alles in Ordnung |
+| gelb | ersetzte Sektoren, neue Übertragungsfehler (CRC – meist Kabel oder USB-Adapter) oder zu warm |
+| rot | wartende oder unlesbare Sektoren, Selbsttest FAILED – **Daten sichern, Platte tauschen** |
+| grau | der Agent meldet sich nicht mehr (Standard: seit 3 Stunden) |
+
+Übertragungsfehler zählen nie zurück. netmon warnt deshalb nur, wenn seit der ersten Meldung neue dazugekommen sind.
+
+Unter **Ereignisse** erscheint ein Eintrag **„Platte“**, sobald ein Fehlerzähler steigt (z. B.
+„wartende Sektoren 0→5“), bei FAILED, wenn eine Platte zu warm wird, wenn eine neue Platte auftaucht und wenn ein Agent
+sich nicht mehr meldet. Mit dem Filter „Platten“ siehst du nur diese Einträge.
+
+### 8.4 Platten-Dialog
+
+Ein Klick auf eine Platte zeigt:
+
+- den **Verlauf** der Fehlerzähler und der Temperatur,
+- die komplette **Attributtabelle**, wie `smartctl` sie liefert,
+- einen **eigenen Namen** (z. B. „Backup links“), damit du Platten im selben Gerät auseinanderhältst,
+- den Schalter **Ausgemustert** für ausgebaute Platten: ausgeblendet, keine Warnungen mehr, der Verlauf bleibt.
+  Meldet der Agent sie wieder, bleibt sie ausgemustert, bis du den Schalter zurücknimmst.
+  „Ausgemusterte zeigen“ über der Liste blendet sie wieder ein.
+
+Die Einstellungen dazu (Temperaturgrenze, wann ein Agent als stumm gilt, wie lange der Verlauf bleibt) stehen im
+[Kapitel 11](#11-einstellungen).
+
+---
+
+## 9. Fernzugriff mit Tailscale
 
 Damit erreichst du von unterwegs netmon **und** alle Geräte im Heimnetz über ihre normale IP – ohne Portfreigabe.
 Der netmon-Rechner wird dabei zum **Subnet-Router** für sein Heimnetz.
 
-### 8.1 Einrichten
+### 9.1 Einrichten
 
 1. **Tailscale-Konto** auf <https://login.tailscale.com> anlegen (privat kostenlos).
 2. **Auf dem netmon-Rechner:**
@@ -445,7 +531,7 @@ Der netmon-Rechner wird dabei zum **Subnet-Router** für sein Heimnetz.
 
 Bei späteren Updates reicht `sudo bash install.sh` – die Tailscale-Einstellung bleibt.
 
-### 8.2 Mehrere Standorte
+### 9.2 Mehrere Standorte
 
 Jeder Standort mit eigenem netmon + `--with-tailscale` bietet sein eigenes Netz an. Die Netze müssen
 **verschieden** sein (z. B. zu Hause `192.168.5.0/24`, bei Verwandten `192.168.2.0/24`), sonst weiß Tailscale nicht,
@@ -454,7 +540,7 @@ welches `192.168.x.10` gemeint ist.
 In der Admin-Konsole je Rechner nur **sein** Netz angehakt lassen. Alte, nicht mehr angebotene Routen
 (rotes Ausrufezeichen, „approved but not advertised anymore“) mit **Remove** entfernen.
 
-### 8.3 Fehlersuche Tailscale
+### 9.3 Fehlersuche Tailscale
 
 - `tailscale status` – ist der Rechner online?
 - Welche Route bietet er an? `tailscale debug prefs | grep -A3 AdvertiseRoutes`
@@ -464,7 +550,7 @@ In der Admin-Konsole je Rechner nur **sein** Netz angehakt lassen. Alte, nicht m
 
 ---
 
-### 8.4 Ohne Tailscale: aus dem Internet (DynDNS + HTTPS)
+### 9.4 Ohne Tailscale: aus dem Internet (DynDNS + HTTPS)
 
 Für Leute ohne Tailscale-App: netmon ist dann unter z. B. `https://netmon.meinedomain.de/netmon/` erreichbar.
 Tailscale ist sicherer (nichts ist offen) – wer beides will, kann beides.
@@ -510,7 +596,7 @@ Trotzdem: **starkes Admin-Passwort** – und für Familie/Freunde lieber eigene 
 | IP sofort neu melden | `sudo netmon-dyndns --force` |
 | Von außen geht nichts, von innen schon | im Handy WLAN aus und testen; Portfreigabe im Router prüfen |
 
-## 9. Empfehlung: IP-Plan fürs Heimnetz
+## 10. Empfehlung: IP-Plan fürs Heimnetz
 
 Feste Infrastruktur unten, wechselnde Geräte oben – dann sagt die IP schon, was es ist, und ein Fremder mit niedriger
 IP fällt sofort auf.
@@ -533,7 +619,7 @@ IP fällt sofort auf.
 
 ---
 
-## 10. Einstellungen
+## 11. Einstellungen
 
 | Abschnitt | Einstellung | Standard |
 |---|---|---|
@@ -544,16 +630,19 @@ IP fällt sofort auf.
 | | Domain-Endung (wird vom Hostnamen abgeschnitten) | `.fritz.box` |
 | Speedtest | an/aus, Programm (LibreSpeed/Ookla), LibreSpeed-Server, Intervall (10 Min. bis täglich) | an, LibreSpeed, automatisch, stündlich |
 | Switch-LEDs | aus um / an um | leer (nie) |
+| Festplatten | Zu warm ab | 55 °C |
+| | Agent meldet sich nicht (2 Stunden bis 2 Tage) | nach 3 Stunden |
 | Aufbewahrung | Speedtest-Rohdaten | 30 Tage (danach Tageswerte) |
 | | Ereignisse | 365 Tage |
 | | Scan-Protokoll | 30 Tage |
 | | Verlauf Switches & Access Points (je Minute) | 7 Tage |
+| | Festplatten-Verlauf | 730 Tage (Platten und Startwerte bleiben immer) |
 | Bereiche | IP-Bereiche mit Typ (Kabel, WLAN, Labor, DHCP) und übergeordnetem Gerät | – |
 | Benutzer | Admin (darf alles) / Familie (ansehen + Anschlüsse sperren) / Betrachter (nur ansehen); Start-Ansicht einfach/profi | – |
 
 ---
 
-## 11. Befehle für die Kommandozeile
+## 12. Befehle für die Kommandozeile
 
 Alle unter `/var/www/html/netmon/collector/`, Aufruf mit `php …` (bzw. `sudo php …`):
 
@@ -573,7 +662,7 @@ Protokolle: `/var/log/netmon-tick.log`, `/var/log/netmon-scan.log`, `/var/log/ne
 
 ---
 
-## 12. Fehlersuche
+## 13. Fehlersuche
 
 | Problem | Lösung |
 |---|---|
@@ -583,7 +672,7 @@ Protokolle: `/var/log/netmon-tick.log`, `/var/log/netmon-scan.log`, `/var/log/ne
 | Switch: „Anmeldung fehlgeschlagen“ | Passwort prüfen; ist jemand in der Switch-Oberfläche angemeldet? abmelden |
 | FritzBox: „Anmeldung fehlgeschlagen“ | TR-064 („Zugriff für Anwendungen“) an? Benutzer mit Recht „Einstellungen“? |
 | TP-Link: „Python-Paket fehlt“ | [6.4](#64-tp-link-archer--deco-access-points) – venv anlegen, `config.php` ergänzen |
-| Unbekanntes Modell / „Seitenaufbau unbekannt“ | Analyse-Paket erstellen ([Kapitel 14](#14-neue-geräte-anlernen)) |
+| Unbekanntes Modell / „Seitenaufbau unbekannt“ | Analyse-Paket erstellen ([Kapitel 15](#15-neue-geräte-anlernen)) |
 | Ein Eintrag springt ständig zwischen IPs, Hostname passt nicht | Repeater mit MAC-Tarnung – ab 1.12 erkennt netmon das selbst; Repeater mit Kennwort einrichten ([6.3](#63-fritzbox-und-fritzrepeater)) |
 | Verbinden: „Das ergäbe eine Schleife“ | ab 1.13.1 löst netmon das selbst; sonst beim Gerät, das falsch darunter hängt (oft der Router), „Hängt an“ leeren |
 | Keine Knöpfe 🔒 Sperren beim Switch | Treiber kann es nicht (siehe [6.1](#61-übersicht)), Port ist Uplink/geschützt, oder Benutzer ist kein Admin |
@@ -595,9 +684,9 @@ Protokolle: `/var/log/netmon-tick.log`, `/var/log/netmon-scan.log`, `/var/log/ne
 
 ---
 
-## 13. Technik: Aufbau, Dateien, Datenbank
+## 14. Technik: Aufbau, Dateien, Datenbank
 
-### 13.1 Ablauf
+### 14.1 Ablauf
 
 ```
 cron (jede Minute) → collector/tick.php
@@ -605,14 +694,16 @@ cron (jede Minute) → collector/tick.php
    ├─ switches.php    Treiber je Gerät → switch_ports, port_history, wifi_clients, ap_history, dev_metrics
    ├─ speedtest.php   LibreSpeed / Ookla → speedtests
    ├─ leds.php        nach Zeitplan
+   ├─ smart_lib.php   Festplatten-Agenten, die sich nicht mehr melden → grau + Ereignis
    └─ cleanup.php     nachts 3:30
 Browser → index.php / schnell.php → api.php (JSON, Anmeldung + CSRF)
+netmon-smart (Cron auf dem Rechner mit den Platten) → smart_push.php (Schlüssel) → smart_disks, smart_readings, device_events
 ```
 
 Damit sich Cron und Live-Ansicht nicht gegenseitig abmelden, meldet sich netmon je Gerät immer nur einmal
 gleichzeitig an (MariaDB `GET_LOCK`).
 
-### 13.2 Dateien
+### 14.2 Dateien
 
 ```
 netmon/                    → /var/www/html/netmon
@@ -620,6 +711,8 @@ netmon/                    → /var/www/html/netmon
   schnell.php              einfache Ansicht / Schnellzugriff
   login.php, logout.php
   api.php                  JSON-Schnittstelle
+  smart_push.php           nimmt die Meldungen des Festplatten-Agenten an
+  agent/netmon-smart.sh    Festplatten-Agent (wird vom Rechner mit den Platten heruntergeladen)
   db.php                   Anmeldung, Sitzung, Einstellungen
   config.php               Datenbank-Zugang (nie im Paket)
   assets/                  app.js, app.css, Bootstrap, D3, Chart.js, Schriften (alles lokal, kein CDN)
@@ -631,11 +724,11 @@ install.sh                 Installation/Update
 docs/                      Handbuch, Bilder
 ```
 
-### 13.3 Datenbank (Version 12)
+### 14.3 Datenbank (Version 13)
 
 | Tabelle | Inhalt |
 |---|---|
-| `devices` | alle Geräte (MAC, IP, Name, Typ, Raum, Hängt an, Port, Treiber, Zugang) |
+| `devices` | alle Geräte (MAC, IP, Name, Typ, Raum, Hängt an, Port, Treiber, Zugang, Schlüssel des Festplatten-Agenten) |
 | `device_events` | Ereignisse |
 | `scans` | Scan-Protokoll |
 | `speedtests`, `speedtests_daily` | Speedtest roh und Tageswerte |
@@ -648,10 +741,12 @@ docs/                      Handbuch, Bilder
 | `ap_history` | CPU, Speicher, Clients je AP und Minute |
 | `login_fails` | fehlgeschlagene Anmeldungen je IP (Login-Sperre) |
 | `dev_metrics` | Router-Messwerte je Minute (DSL, Internet) |
+| `smart_disks` | Festplatten (Modell, Seriennummer, Ampel, Attribute, Startwerte, Name, ausgemustert) |
+| `smart_readings` | Festplatten-Werte je Meldung (Temperatur, Betriebsstunden, Fehlerzähler) |
 
 ---
 
-## 14. Neue Geräte anlernen
+## 15. Neue Geräte anlernen
 
 Für ein Gerät ohne passenden Treiber:
 
@@ -667,7 +762,7 @@ Ein Treiber ist eine PHP-Klasse in `collector/drivers/`, die `SwitchDriver` erwe
 
 ---
 
-## 15. Quellen und Danksagung
+## 16. Quellen und Danksagung
 
 - **py-netgear-plus** (foxey u. a., Apache-2.0) – Vorlage für Anmeldung und Seitenaufbau mehrerer Netgear-Treiber,
   Beispielseiten zum Testen. Kein Code übernommen.
