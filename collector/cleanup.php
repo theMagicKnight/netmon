@@ -16,7 +16,6 @@ $s  = netmon_settings($db, $cfg);
 $keepSpeedRaw = max(1, (int) $s['keep_speedtest_days']);   // danach nur noch Tageswerte
 $keepEvents   = max(1, (int) $s['keep_event_days']);
 $keepScans    = max(1, (int) $s['keep_scan_days']);
-$keepSmart    = max(30, (int) $s['keep_smart_days']);
 
 $db->beginTransaction();
 
@@ -56,14 +55,9 @@ $del = $db->prepare('DELETE FROM scans WHERE started_at < NOW() - INTERVAL ? DAY
 $del->execute([$keepScans]);
 $scansDeleted = $del->rowCount();
 
-// 4. Alte Festplatten-Messungen löschen (die Platte selbst und ihre Startwerte bleiben)
-$del = $db->prepare('DELETE FROM smart_readings WHERE ts < NOW() - INTERVAL ? DAY');
-$del->execute([$keepSmart]);
-$smartDeleted = $del->rowCount();
-
 $db->commit();
 
 printf(
-    "%s Aufgeräumt: %d Speedtests (in Tageswerte verdichtet), %d Ereignisse, %d Scans, %d Festplatten-Messungen\n",
-    date('Y-m-d H:i:s'), $speedDeleted, $eventsDeleted, $scansDeleted, $smartDeleted
+    "%s Aufgeräumt: %d Speedtests (in Tageswerte verdichtet), %d Ereignisse, %d Scans\n",
+    date('Y-m-d H:i:s'), $speedDeleted, $eventsDeleted, $scansDeleted
 );

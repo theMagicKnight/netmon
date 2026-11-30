@@ -152,7 +152,7 @@ function notify(text, ok = true) {
 // ---------------------------------------------------------------
 // Navigation: Seitenleiste (PC) und Leiste unten (Handy/Tablet)
 // ---------------------------------------------------------------
-const TAB_TITLES = { '#tabTree': 'Netzwerk', '#tabSpeed': 'Speedtest', '#tabEvents': 'Ereignisse', '#tabDevices': 'Geräte', '#tabDisks': 'Platten', '#tabSettings': 'Einstellungen' };
+const TAB_TITLES = { '#tabTree': 'Netzwerk', '#tabSpeed': 'Speedtest', '#tabEvents': 'Ereignisse', '#tabDevices': 'Geräte', '#tabSettings': 'Einstellungen' };
 
 function showTab(target) {
   if (!document.querySelector(target)) return;
@@ -166,7 +166,6 @@ function showTab(target) {
   if (target === '#tabSpeed' && speedData) drawSpeed(speedData);
   if (target === '#tabTree') drawNetwork();
   if (target === '#tabSettings') loadSettings().catch((err) => notify(err.message, false));
-  if (target === '#tabDisks') loadDisks().catch((err) => notify(err.message, false));
   window.scrollTo({ top: 0 });
 }
 
@@ -1591,8 +1590,7 @@ $('#rangeBtns')?.addEventListener('click', (e) => {
 // ---------------------------------------------------------------
 // Ereignisse, nach Tagen gruppiert
 // ---------------------------------------------------------------
-const EVT = { neu: 'Neu', online: 'Wieder online', offline: 'Offline', ip_wechsel: 'IP-Wechsel', port: 'Port', smart: 'Platte' };
-const evtWhat = (r) => (r.event === 'port' || r.event === 'smart' ? r.info : r.event === 'ip_wechsel' ? `${r.oldIp} → ${r.newIp}` : (r.newIp || r.oldIp || ''));
+const EVT = { neu: 'Neu', online: 'Wieder online', offline: 'Offline', ip_wechsel: 'IP-Wechsel', port: 'Port' };
 
 let evtRows = [];
 let evtType = '';
@@ -1604,11 +1602,11 @@ async function loadEvents() {
 }
 
 function evtItem(r, showDate) {
-  const ip = evtWhat(r);
+  const ip = r.event === 'port' ? r.info : r.event === 'ip_wechsel' ? `${r.oldIp} → ${r.newIp}` : (r.newIp || r.oldIp || '');
   return `<div class="list-group-item list-group-item-action" data-dev="${r.dbId}">
     <div class="item-row">
       <span class="evt evt-${esc(r.event)}">${esc(EVT[r.event] || r.event)}</span>
-      <div class="main"><div class="title">${esc(r.device)}</div><div class="meta"><span class="${r.event === 'smart' ? '' : 'mono'}">${esc(ip)}</span>${r.location ? ' · ' + esc(r.location) : ''}</div></div>
+      <div class="main"><div class="title">${esc(r.device)}</div><div class="meta"><span class="mono">${esc(ip)}</span>${r.location ? ' · ' + esc(r.location) : ''}</div></div>
       <div class="side">${esc(showDate ? fmtTime(r.t) : hhmm(r.t))}</div>
     </div></div>`;
 }
@@ -1676,12 +1674,12 @@ function renderEvents() {
 
   // PC: sortierbare Tabelle
   $('#eventTable').innerHTML = list.map((r) => {
-    const ip = evtWhat(r);
+    const ip = r.event === 'port' ? r.info : r.event === 'ip_wechsel' ? `${r.oldIp} → ${r.newIp}` : evtIp(r);
     return `<tr data-dev="${r.dbId}">
       <td class="text-nowrap">${esc(fmtTime(r.t))}</td>
       <td><span class="evt evt-${esc(r.event)}">${esc(EVT[r.event] || r.event)}</span></td>
       <td>${esc(r.device)}${r.location ? ` <span class="text-body-secondary small">· ${esc(r.location)}</span>` : ''}</td>
-      <td class="${r.event === 'smart' ? 'evt-info' : 'mono text-nowrap'}">${esc(ip)}</td>
+      <td class="mono text-nowrap">${esc(ip)}</td>
       <td class="text-body-secondary">${esc(r.vendor || '')}</td>
       <td class="mono text-body-secondary text-nowrap">${esc(r.mac || '')}</td>
     </tr>`;
@@ -2717,359 +2715,6 @@ $('#devDelete')?.addEventListener('click', async () => {
 
 
 // ---------------------------------------------------------------
-// Platten (SMART): Werte vom Agenten netmon-smart, Ampel je Platte
-// ---------------------------------------------------------------
-let diskData = null;
-let diskCur = null, diskHist = null, diskRangeSel = '30d', diskErrChart = null, diskTempChart = null;
-const DISK_STATE = { ok: 'in Ordnung', warn: 'beobachten', bad: 'Ausfall droht', stale: 'keine Meldung' };
-const diskLamp = (d) => (d.stale && !d.retired ? 'stale' : d.state);
-const diskTitle = (d) => d.name || d.model || d.serial || 'Platte';
-const fmtBytes = (b) => {
-  if (!b) return '';
-  const tb = b / 1e12;
-  return tb >= 1 ? tb.toLocaleString('de-DE', { maximumFractionDigits: tb >= 10 ? 0 : 1 }) + ' TB' : Math.round(b / 1e9) + ' GB';
-};
-const fmtPoh = (h) => (h == null ? '–' : h < 48 ? `${h} h` : h < 8766 ? `${Math.round(h / 24)} Tage`
-  : `${(h / 8766).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Jahre`);
-const isNvme = (d) => d.protocol === 'NVMe' || d.v.usedPct != null || d.v.mediaErr != null;
-
-// Kennzahlen einer Platte: [Schlüssel, Bezeichnung, Wert, Ampel-Klasse]
-function diskKeys(d) {
-  const v = d.v;
-  const cnt = (x, bad) => (x == null ? '' : x > 0 ? bad : 'ok');
-  if (isNvme(d)) {
-    return [
-      ['mediaErr', 'Medienfehler', v.mediaErr, cnt(v.mediaErr, 'bad')],
-      ['usedPct', 'Verschleiß', v.usedPct == null ? null : v.usedPct + ' %', v.usedPct >= 100 ? 'bad' : v.usedPct >= 80 ? 'warn' : 'ok'],
-      ['spare', 'Reserve', v.spare == null ? null : v.spare + ' %', v.spare != null && v.spare < 20 ? 'warn' : 'ok'],
-    ];
-  }
-  return [
-    ['realloc', 'ersetzt', v.realloc, cnt(v.realloc, 'warn')],
-    ['pending', 'wartend', v.pending, cnt(v.pending, 'bad')],
-    ['uncorr', 'unlesbar', v.uncorr, cnt(v.uncorr, 'bad')],
-    ['crc', 'Kabelfehler', v.crc, ''],
-  ];
-}
-
-function diskSpark(vals, max) {
-  const pts = vals.map((t, i) => [i, t]).filter(([, t]) => t != null);
-  if (pts.length < 2) return '';
-  const lo = Math.min(...pts.map((p) => p[1]), 20), hi = Math.max(...pts.map((p) => p[1]), lo + 10);
-  const W = 56, H = 18, n = Math.max(vals.length - 1, 1);
-  const line = pts.map(([i, t]) => `${(i / n * W).toFixed(1)},${(H - 1 - (t - lo) / (hi - lo) * (H - 2)).toFixed(1)}`).join(' ');
-  const hot = pts.some(([, t]) => t > max);
-  return `<svg class="disk-spark${hot ? ' hot' : ''}" viewBox="0 0 ${W} ${H}" aria-hidden="true"><polyline points="${line}"/></svg>`;
-}
-
-async function loadDisks() {
-  if (!$('#tabDisks')) return;
-  diskData = await api('smart');
-  const act = diskData.disks.filter((d) => !d.retired);
-  const bad = act.filter((d) => d.state === 'bad').length;
-  const warn = act.filter((d) => d.state === 'warn' || d.stale).length;
-  const nc = $('#navDiskCount');
-  if (nc) {
-    nc.textContent = bad ? `${bad} rot` : warn ? `${warn} gelb` : act.length || '';
-    nc.className = 'count' + (bad ? ' bad' : warn ? ' warn' : '');
-  }
-  const dot = $('#navDiskDot');
-  if (dot) dot.className = 'nav-dot' + (bad ? ' bad' : warn ? ' warn' : ' d-none');
-  if ($('#tabDisks').classList.contains('active')) renderDisks();
-}
-
-function renderDisks() {
-  if (!diskData) return;
-  const showRet = $('#diskRetired').checked;
-  const all = diskData.disks;
-  const act = all.filter((d) => !d.retired);
-  const list = all.filter((d) => showRet || !d.retired);
-  const n = (s) => act.filter((d) => diskLamp(d) === s).length;
-  const retired = all.length - act.length;
-  $('#diskCount').textContent = act.length
-    ? `${act.length} Platte${act.length === 1 ? '' : 'n'} · ${n('ok')} in Ordnung${n('warn') ? ` · ${n('warn')} beobachten` : ''}${n('bad') ? ` · ${n('bad')} Ausfall droht` : ''}${n('stale') ? ` · ${n('stale')} ohne Meldung` : ''}${retired ? ` · ${retired} ausgemustert` : ''}`
-    : '';
-
-  $('#diskCards').innerHTML = list.map((d) => {
-    const lamp = diskLamp(d);
-    const meta = [d.host, d.dev && d.dev.replace('/dev/', ''), fmtBytes(d.capacity), d.protocol].filter(Boolean).join(' · ');
-    const hot = d.v.temp != null && d.v.temp > diskData.tempMax;
-    const info = d.retired ? 'ausgemustert'
-      : d.stale ? `keine Meldung ${since(d.lastSeen)} – läuft der Agent auf ${d.host}?`
-      : d.info || 'alles in Ordnung';
-    const kv = diskKeys(d).filter(([, , val]) => val != null)
-      .map(([, label, val, cls]) => `<span class="kv ${cls}"><b>${esc(val)}</b>${esc(label)}</span>`).join('')
-      + (d.v.poh != null ? `<span class="kv"><b>${esc(fmtPoh(d.v.poh))}</b>Laufzeit</span>` : '');
-    const foot = d.lastRead
-      ? `${d.standby ? 'schläft · ' : ''}gemessen ${fmtTime(d.lastRead)}${d.standby && d.lastSeen !== d.lastRead ? ` · gemeldet ${fmtTime(d.lastSeen)}` : ''}`
-      : (d.standby ? 'schläft – noch keine Werte' : 'noch keine Werte');
-    return `<div class="col-12 col-md-6 col-xxl-4"><div class="disk-card s-${lamp}${d.retired ? ' retired' : ''}" data-disk="${d.id}" tabindex="0">
-      <div class="disk-head"><span class="lamp ${lamp}" title="${esc(DISK_STATE[lamp])}"></span>
-        <div class="main"><div class="title">${esc(diskTitle(d))}</div><div class="meta">${esc(meta)}</div></div>
-        <div class="disk-temp${hot ? ' hot' : ''}">${d.v.temp != null ? `${d.v.temp} °C` : ''}${diskSpark(d.spark, diskData.tempMax)}</div></div>
-      <div class="disk-info ${lamp}">${esc(info)}</div>
-      ${kv ? `<div class="disk-vals">${kv}</div>` : ''}
-      <div class="disk-foot">${esc(foot)}</div>
-    </div></div>`;
-  }).join('') || `<div class="col-12"><div class="panel"><div class="panel-body">
-      <div class="fw-medium mb-1">Noch keine Platten</div>
-      <div class="small text-body-secondary">netmon überwacht die Gesundheit deiner Festplatten und SSDs (SMART): ersetzte und wartende Sektoren,
-        Übertragungsfehler, Temperatur, Verschleiß. Dafür läuft auf jedem Rechner mit Platten ein kleiner Agent, der stündlich meldet –
-        ${IS_ADMIN ? 'richte ihn mit <b>+ Agent einrichten</b> ein.' : 'den richtet ein Admin ein.'}
-        Steigt einer der Fehlerzähler, gibt es ein Ereignis – meist Wochen bevor die Platte ausfällt.</div>
-    </div></div></div>`;
-
-  const staleH = diskData.staleHours;
-  $('#diskAgents').innerHTML = diskData.agents.map((a) => {
-    const fresh = a.lastPush && (Date.now() - new Date(a.lastPush.replace(' ', 'T'))) < staleH * 3600e3;
-    return `<div class="item">
-      <span class="dot ${a.lastPush ? (fresh ? 'on' : 'off') : 'virt'}"></span>
-      <div class="main"><div class="text-truncate">${esc(a.label)}</div>
-        <div class="meta">${esc(a.ip || '')} · ${a.disks} Platte${a.disks === 1 ? '' : 'n'} · ${a.lastPush ? 'zuletzt gemeldet ' + esc(fmtTime(a.lastPush)) : 'hat sich noch nicht gemeldet'}</div></div>
-      ${IS_ADMIN ? `<button class="btn btn-ghost btn-sm" type="button" data-agent="${a.id}">Bearbeiten</button>` : ''}</div>`;
-  }).join('') || `<div class="text-body-secondary small">Noch kein Agent eingerichtet.</div>`;
-  $('#diskAgentPanel').classList.toggle('d-none', !diskData.agents.length && !IS_ADMIN);
-}
-
-$('#diskRetired')?.addEventListener('change', renderDisks);
-$('#diskCards')?.addEventListener('click', (e) => {
-  const c = e.target.closest('[data-disk]');
-  if (c) openDisk(Number(c.dataset.disk));
-});
-$('#diskCards')?.addEventListener('keydown', (e) => {
-  const c = e.target.closest('[data-disk]');
-  if (c && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openDisk(Number(c.dataset.disk)); }
-});
-
-const diskModal = $('#diskModal') ? new bootstrap.Modal($('#diskModal')) : null;
-
-function diskTab(name) {
-  document.querySelectorAll('#diskTabs [data-ktab]').forEach((b) => b.classList.toggle('active', b.dataset.ktab === name));
-  document.querySelectorAll('#diskModal [data-kpane]').forEach((p) => p.classList.toggle('d-none', p.dataset.kpane !== name));
-  $('#diskSave')?.classList.toggle('d-none', name !== 'set');
-  $('#diskDelete')?.classList.toggle('d-none', name !== 'set');
-  if (name === 'over') drawDiskCharts();
-}
-$('#diskTabs')?.addEventListener('click', (e) => {
-  const b = e.target.closest('[data-ktab]');
-  if (b) diskTab(b.dataset.ktab);
-});
-
-function openDisk(id) {
-  const d = diskData?.disks.find((x) => x.id === id);
-  if (!d) return;
-  diskCur = d;
-  diskHist = null;
-  const lamp = diskLamp(d);
-  $('#diskModalTitle').textContent = diskTitle(d);
-  $('#diskModalSub').innerHTML = `<span class="lamp sm ${lamp}"></span> ${esc(DISK_STATE[lamp])} · ${esc(d.host)}${d.dev ? ' · ' + esc(d.dev) : ''}`;
-  const verdict = d.retired ? ['', 'Ausgemustert – keine Warnungen mehr. Der Verlauf bleibt erhalten.']
-    : lamp === 'stale' ? ['stale', `Keine aktuellen Werte: der Agent auf ${d.host} meldet sich nicht (zuletzt ${fmtTime(d.lastSeen)}). Läuft der Rechner, ist der Cron noch da?`]
-    : lamp === 'bad' ? ['bad', `Diese Platte kann jederzeit ausfallen – jetzt sichern und Ersatz besorgen. ${d.info || ''}`]
-    : lamp === 'warn' ? ['warn', `Beobachten: ${d.info || ''}. Solange die Werte nicht weiter steigen, ist das kein Grund zur Panik – ein Backup schadet aber nie.`]
-    : ['ok', 'Alles in Ordnung – keine ersetzten oder wartenden Sektoren, Temperatur im grünen Bereich.'];
-  $('#diskVerdict').className = 'disk-verdict mb-3 ' + verdict[0];
-  $('#diskVerdict').textContent = verdict[1];
-
-  const tile = (label, val, sub, cls = '') => `<div class="col-6 col-md-3"><div class="mini-stat ${cls}">${label}<b>${val}</b>${sub || ''}</div></div>`;
-  const tiles = [tile('Temperatur', d.v.temp != null ? d.v.temp + ' °C' : '–', `Warnung ab ${diskData.tempMax} °C`, d.v.temp > diskData.tempMax ? 'warn' : ''),
-    tile('Laufzeit', esc(fmtPoh(d.v.poh)), d.v.poh != null ? `${d.v.poh.toLocaleString('de-DE')} Stunden` : '')];
-  const labels = { realloc: 'Ersetzte Sektoren', pending: 'Wartende Sektoren', uncorr: 'Unlesbare Sektoren', crc: 'Kabelfehler (CRC)',
-    mediaErr: 'Medienfehler', usedPct: 'Verschleiß', spare: 'Reserve' };
-  const hints = { realloc: 'von der Platte ausgetauscht', pending: 'warten auf Austausch', uncorr: 'nicht mehr lesbar',
-    crc: 'Kabel oder USB-Adapter', mediaErr: 'nicht korrigierbar', usedPct: '100 % = Lebensende', spare: 'freie Ersatzblöcke' };
-  for (const [k, , val, cls] of diskKeys(d)) {
-    tiles.push(tile(labels[k], val == null ? '–' : esc(val), hints[k], cls === 'ok' ? '' : cls));
-  }
-  $('#diskStats').innerHTML = tiles.join('');
-
-  const fact = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
-  $('#diskFacts').innerHTML = fact('Modell', esc(d.model)) + fact('Familie', esc(d.family)) + fact('Seriennr.', `<span class="mono">${esc(d.serial)}</span>`)
-    + fact('Firmware', `<span class="mono">${esc(d.firmware)}</span>`) + fact('Größe', esc(fmtBytes(d.capacity))) + fact('Anschluss', esc(d.protocol))
-    + fact('Steckt in', `${esc(d.host)}${d.dev ? ` · <span class="mono">${esc(d.dev)}</span>` : ''}`)
-    + fact('Erstmals', esc(fmtTime(d.firstSeen, true))) + fact('Gemessen', esc(d.lastRead ? fmtTime(d.lastRead, true) : 'noch nie'))
-    + fact('Gemeldet', esc(fmtTime(d.lastSeen, true)) + (d.standby ? ' · schlief' : ''));
-
-  const f = $('#diskForm');
-  f.id.value = d.id;
-  if (f.name) { f.name.value = d.name || ''; f.name.placeholder = d.model || ''; f.retired.checked = d.retired; }
-  $('#diskError').textContent = '';
-  diskTab('over');
-  diskModal.show();
-  loadDiskHistory();
-}
-
-async function loadDiskHistory() {
-  if (!diskCur) return;
-  const id = diskCur.id;
-  try {
-    const h = await api('smart_disk', { id, range: diskRangeSel });
-    if (diskCur?.id !== id) return;
-    diskHist = h;
-    drawDiskCharts();
-    renderDiskAttrs(h.attrs);
-  } catch (err) { $('#diskError').textContent = err.message; }
-}
-
-$('#diskModal')?.addEventListener('shown.bs.modal', drawDiskCharts);
-$('#diskRange')?.addEventListener('click', (e) => {
-  const b = e.target.closest('button[data-range]');
-  if (!b) return;
-  document.querySelectorAll('#diskRange button').forEach((x) => x.classList.toggle('active', x === b));
-  diskRangeSel = b.dataset.range;
-  loadDiskHistory();
-});
-
-function drawDiskCharts() {
-  const box = $('#diskErrChart');
-  if (!diskHist || !box || !$('#diskModal').classList.contains('show') || box.closest('.d-none')) return;
-  const pts = diskHist.points;
-  const labels = pts.map((p) => fmtTime(p.t).trim());
-  const tick = cssVar('--bs-secondary-color'), grid = cssVar('--bs-border-color');
-  const font = { family: 'DM Sans, system-ui, sans-serif', size: 11 };
-  const opts = (legend, extra = {}) => ({
-    responsive: true, maintainAspectRatio: false, animation: false,
-    interaction: { mode: 'index', intersect: false },
-    plugins: { legend: { display: legend, position: 'bottom', labels: { color: tick, font, boxWidth: 10, boxHeight: 10 } },
-      tooltip: { titleFont: font, bodyFont: font } },
-    scales: {
-      x: { ticks: { color: tick, font, maxTicksLimit: MOBILE() ? 4 : 7, maxRotation: 0 }, grid: { display: false } },
-      y: { beginAtZero: true, ticks: { color: tick, font, maxTicksLimit: 5, precision: 0 }, grid: { color: grid }, ...extra },
-    },
-    elements: { point: { radius: pts.length > 40 ? 0 : 2, hitRadius: 8 }, line: { borderWidth: 2 } },
-  });
-  const series = [['realloc', 'ersetzt', COLORS.ping], ['pending', 'wartend', COLORS.offline], ['uncorr', 'unlesbar', '#9b3b8f'],
-    ['crc', 'Kabelfehler', COLORS.up], ['media_err', 'Medienfehler', COLORS.offline], ['used_pct', 'Verschleiß %', COLORS.ping]]
-    .filter(([k]) => pts.some((p) => p[k] != null));
-  diskErrChart?.destroy();
-  diskErrChart = new Chart(box, {
-    type: 'line',
-    data: { labels, datasets: series.map(([k, label, c]) => ({ label, data: pts.map((p) => p[k]), borderColor: c, backgroundColor: c, stepped: true })) },
-    options: opts(true, { suggestedMax: 4 }),
-  });
-  diskTempChart?.destroy();
-  diskTempChart = new Chart($('#diskTempChart'), {
-    type: 'line',
-    data: { labels, datasets: [
-      { label: 'Temperatur', data: pts.map((p) => p.temp), borderColor: COLORS.down, backgroundColor: COLORS.down, tension: 0.25 },
-      { label: 'Warnung', data: pts.map(() => diskData.tempMax), borderColor: COLORS.offline, borderDash: [4, 4], borderWidth: 1, pointRadius: 0 },
-    ] },
-    options: opts(false, { beginAtZero: false, suggestedMin: 20, suggestedMax: diskData.tempMax + 5 }),
-  });
-}
-
-function renderDiskAttrs(attrs) {
-  const key = [5, 9, 194, 197, 198, 199];
-  const num = (x) => (x == null ? '–' : x);
-  $('#diskAttrs').innerHTML = (attrs || []).map(([id, name, val, worst, thr, raw, failed]) => {
-    const bad = failed || (thr > 0 && val != null && val <= thr);
-    return `<tr class="${bad ? 'attr-bad' : ''}${key.includes(id) ? ' attr-key' : ''}">
-      <td class="mono">${id ?? ''}</td><td>${esc(name.replace(/_/g, ' '))}${failed ? ` <span class="small text-danger">${esc(failed)}</span>` : ''}</td>
-      <td class="text-end mono">${num(val)}</td><td class="text-end mono">${num(worst)}</td><td class="text-end mono">${num(thr)}</td>
-      <td class="text-end mono">${esc(raw)}</td></tr>`;
-  }).join('') || '<tr><td colspan="6" class="text-body-secondary">Noch keine Werte gemeldet.</td></tr>';
-}
-
-if (IS_ADMIN && $('#diskForm')) {
-  $('#diskForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    try {
-      await post('smart_disk_save', { id: Number(f.id.value), name: f.name.value, retired: f.retired.checked });
-      diskModal.hide();
-      notify('Gespeichert');
-      await loadDisks();
-    } catch (err) { $('#diskError').textContent = err.message; }
-  });
-  $('#diskDelete').addEventListener('click', async () => {
-    if (!diskCur || !confirm('Platte samt Verlauf löschen? Meldet der Agent sie wieder, wird sie neu angelegt (mit neuen Startwerten). '
-      + 'Für ausgebaute Platten lieber „Ausgemustert“.')) return;
-    try {
-      await post('smart_disk_delete', { id: diskCur.id });
-      diskModal.hide();
-      notify('Platte gelöscht');
-      await loadDisks();
-    } catch (err) { $('#diskError').textContent = err.message; }
-  });
-
-  // Agent einrichten: Schlüssel erzeugen und Befehl zum Einfügen anzeigen
-  const agentModal = new bootstrap.Modal($('#agentModal'));
-  let agentId = null;
-  const openAgent = (a) => {
-    agentId = a?.id ?? null;
-    const f = $('#agentForm');
-    $('#agentModalTitle').textContent = a ? `Agent: ${a.label}` : 'Festplatten-Agent einrichten';
-    $('#agentPickRow').classList.toggle('d-none', !!a);
-    if (!a) {
-      const c = diskData.candidates || [];
-      const likely = c.filter((x) => x.likely), other = c.filter((x) => !x.likely);
-      f.deviceId.innerHTML = (likely.length ? `<optgroup label="Server, NAS, Pi, PC">${likely.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('')}</optgroup>` : '')
-        + (other.length ? `<optgroup label="Andere Geräte">${other.map((x) => `<option value="${x.id}">${esc(x.label)}</option>`).join('')}</optgroup>` : '');
-    }
-    f.url.value = diskData.pushUrl || '';
-    $('#agentResult').classList.add('d-none');
-    $('#agentGo').textContent = a ? 'Neuen Schlüssel erzeugen' : 'Schlüssel erzeugen';
-    $('#agentRemove').classList.toggle('d-none', !a);
-    $('#agentError').textContent = a ? 'Ein neuer Schlüssel ersetzt den alten – danach den Befehl auf dem Rechner erneut ausführen.' : '';
-    agentModal.show();
-  };
-  $('#diskAgentAdd').addEventListener('click', () => {
-    if (!diskData?.candidates?.length) return notify('Kein Gerät verfügbar – Rechner zuerst im Netz finden lassen', false);
-    openAgent(null);
-  });
-  $('#diskAgents').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-agent]');
-    if (b) openAgent(diskData.agents.find((a) => a.id === Number(b.dataset.agent)));
-  });
-  $('#agentForm').addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const f = e.target;
-    const url = f.url.value.trim().replace(/\/+$/, '').replace(/\/smart_push\.php$/, '');
-    if (!/^https?:\/\/\S+$/.test(url)) { $('#agentError').textContent = 'Bitte eine Adresse wie http://192.168.5.20/netmon eingeben'; return; }
-    try {
-      const r = await post('smart_agent', { deviceId: agentId ?? Number(f.deviceId.value) });
-      agentId = agentId ?? Number(f.deviceId.value);
-      const get = `${url}/agent/netmon-smart.sh`;
-      const inst = `sudo sh /tmp/netmon-smart --install ${url} ${r.key}`;
-      $('#agentCmd').textContent = `curl -fsSL ${get} -o /tmp/netmon-smart && ${inst}`;
-      $('#agentCmdWget').textContent = `wget -qO /tmp/netmon-smart ${get} && ${inst}`;
-      $('#agentResult').classList.remove('d-none');
-      $('#agentPickRow').classList.add('d-none');
-      $('#agentModalTitle').textContent = `Agent: ${r.device}`;
-      $('#agentGo').textContent = 'Neuen Schlüssel erzeugen';
-      $('#agentRemove').classList.remove('d-none');
-      $('#agentError').textContent = '';
-      loadDisks().catch(() => {});
-    } catch (err) { $('#agentError').textContent = err.message; }
-  });
-  $('#agentRemove').addEventListener('click', async () => {
-    if (agentId === null || !confirm('Agent entfernen? Sein Schlüssel gilt dann nicht mehr. Die Platten und ihr Verlauf bleiben. '
-      + 'Auf dem Rechner selbst: sudo netmon-smart --uninstall')) return;
-    try {
-      await post('smart_agent_remove', { deviceId: agentId });
-      agentModal.hide();
-      notify('Agent entfernt');
-      await loadDisks();
-    } catch (err) { $('#agentError').textContent = err.message; }
-  });
-  $('#agentModal').addEventListener('click', async (e) => {
-    const b = e.target.closest('[data-copy]');
-    if (!b) return;
-    const text = $('#' + b.dataset.copy).textContent;
-    try {
-      await navigator.clipboard.writeText(text);
-    } catch (err) {   // ohne HTTPS gibt es keine Zwischenablage-API: Text markieren
-      const range = document.createRange();
-      range.selectNodeContents($('#' + b.dataset.copy));
-      getSelection().removeAllRanges();
-      getSelection().addRange(range);
-      try { document.execCommand('copy'); } catch (e2) { return notify('Bitte von Hand kopieren (Text ist markiert)', false); }
-    }
-    notify('Kopiert');
-  });
-}
-
-// ---------------------------------------------------------------
 // Einstellungen (Admin: alles, Betrachter: nur eigenes Passwort)
 // ---------------------------------------------------------------
 let setData = null;
@@ -3251,7 +2896,7 @@ $('#pwForm').addEventListener('submit', async (e) => {
 // ---------------------------------------------------------------
 async function refresh(withSpeed = false) {
   try {
-    await Promise.all([loadStatus(), loadTree(), loadEvents(), loadDevices(), loadDisks(), withSpeed ? loadSpeed() : null]);
+    await Promise.all([loadStatus(), loadTree(), loadEvents(), loadDevices(), withSpeed ? loadSpeed() : null]);
   } catch (err) {
     notify('Daten konnten nicht geladen werden: ' + err.message, false);
   }

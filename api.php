@@ -1,10 +1,9 @@
 <?php
 // netmon – JSON-Schnittstelle für die Weboberfläche (nur mit Anmeldung)
-// Lesen (GET):     status, tree, speed, events, devices, settings*, users*, smart, smart_disk
+// Lesen (GET):     status, tree, speed, events, devices, settings*, users*
 // Schreiben (POST, JSON + Header X-CSRF-Token):
 //   save_device*, delete_device*, save_settings*, save_zone*, delete_zone*,
-//   save_user*, delete_user*, run_now*, change_password,
-//   smart_agent*, smart_agent_remove*, smart_disk_save*, smart_disk_delete*
+//   save_user*, delete_user*, run_now*, change_password
 // * nur für Admins
 
 declare(strict_types=1);
@@ -17,7 +16,6 @@ header('Cache-Control: no-store');
 const DEVICE_TYPES = ['router', 'switch', 'ap', 'server', 'nas', 'pc', 'laptop', 'pi', 'iot', 'kamera', 'tv', 'handy',
                       'tablet', 'drucker', 'konsole', 'lautsprecher', 'funk', 'sonstiges'];
 const INFRA_TYPES  = ['router', 'switch', 'ap'];
-const SMART_HOST_TYPES = ['server', 'nas', 'pi', 'pc', 'laptop'];   // typische Geräte für den Festplatten-Agenten
 
 final class HttpError extends RuntimeException {}
 
@@ -65,12 +63,6 @@ try {
         'delete_user'     => admin() ?? userDelete(body()),
         'run_now'         => admin() ?? runNow(body()),
         'change_password' => changePassword(body()),
-        'smart'           => smartList(),
-        'smart_disk'      => smartDisk((int) ($_GET['id'] ?? 0), (string) ($_GET['range'] ?? '30d')),
-        'smart_agent'     => admin() ?? smartAgent(body()),
-        'smart_agent_remove' => admin() ?? smartAgentRemove(body()),
-        'smart_disk_save' => admin() ?? smartDiskSave(body()),
-        'smart_disk_delete' => admin() ?? smartDiskDelete(body()),
         default           => throw new InvalidArgumentException('Unbekannte Aktion'),
     };
     echo json_encode($out, JSON_UNESCAPED_UNICODE | JSON_PRESERVE_ZERO_FRACTION);
@@ -1210,156 +1202,6 @@ function deleteDevice(array $in): array
 }
 
 // ---------------------------------------------------------------
-// Festplatten (SMART): Werte kommen vom Agenten netmon-smart über smart_push.php
-// ---------------------------------------------------------------
-
-// Übersicht: alle Platten mit letzter Messung, Agenten, Geräte für „Agent einrichten“
-function smartList(): array
-{
-    $db = db();
-    $s = settings();
-    $rows = $db->query(
-        "SELECT sd.id, sd.device_id, sd.serial, sd.model, sd.family, sd.firmware, sd.capacity, sd.protocol, sd.dev, sd.name, sd.retired,
-                sd.standby, sd.stale, sd.state, sd.state_info, sd.first_seen, sd.last_seen, sd.last_read,
-                d.name AS d_name, d.hostname AS d_hostname, d.vendor AS d_vendor, d.mac AS d_mac, INET_NTOA(d.ip) AS d_ip,
-                r.health, r.temp, r.poh, r.realloc, r.pending, r.uncorr, r.crc, r.media_err, r.used_pct, r.spare
-           FROM smart_disks sd
-           JOIN devices d ON d.id = sd.device_id
-           LEFT JOIN smart_readings r ON r.disk_id = sd.id AND r.ts = sd.last_read
-          ORDER BY sd.retired, d.ip, sd.dev"
-    )->fetchAll();
-    // kleiner Temperaturverlauf (7 Tage, Tageshöchstwert) für die Karten
-    $spark = [];
-    foreach ($db->query('SELECT disk_id, DATE(ts) AS day, MAX(temp) AS t FROM smart_readings
-                          WHERE ts >= CURDATE() - INTERVAL 6 DAY GROUP BY disk_id, day ORDER BY disk_id, day') as $r) {
-        $spark[(int) $r['disk_id']][] = $r['t'] === null ? null : (int) $r['t'];
-    }
-    $int = fn($v) => $v === null ? null : (int) $v;
-    $disks = array_map(fn($r) => [
-        'id' => (int) $r['id'], 'deviceId' => (int) $r['device_id'],
-        'host' => displayName(['name' => $r['d_name'], 'hostname' => $r['d_hostname'], 'vendor' => $r['d_vendor'], 'mac' => $r['d_mac']]),
-        'hostIp' => $r['d_ip'],
-        'serial' => $r['serial'], 'model' => $r['model'], 'family' => $r['family'], 'firmware' => $r['firmware'],
-        'capacity' => $r['capacity'] !== null ? (int) $r['capacity'] : null, 'protocol' => $r['protocol'], 'dev' => $r['dev'],
-        'name' => $r['name'], 'retired' => (bool) $r['retired'], 'standby' => (bool) $r['standby'], 'stale' => (bool) $r['stale'],
-        'state' => $r['state'], 'info' => $r['state_info'], 'firstSeen' => $r['first_seen'], 'lastSeen' => $r['last_seen'],
-        'lastRead' => $r['last_read'],
-        'v' => ['health' => $int($r['health']), 'temp' => $int($r['temp']), 'poh' => $int($r['poh']), 'realloc' => $int($r['realloc']),
-                'pending' => $int($r['pending']), 'uncorr' => $int($r['uncorr']), 'crc' => $int($r['crc']),
-                'mediaErr' => $int($r['media_err']), 'usedPct' => $int($r['used_pct']), 'spare' => $int($r['spare'])],
-        'spark' => $spark[(int) $r['id']] ?? [],
-    ], $rows);
-
-    $agents = [];
-    foreach ($db->query("SELECT d.id, d.name, d.hostname, d.vendor, d.mac, INET_NTOA(d.ip) AS ip, d.smart_push,
-                                (SELECT COUNT(*) FROM smart_disks sd WHERE sd.device_id = d.id AND sd.retired = 0) AS disks
-                           FROM devices d WHERE d.smart_key IS NOT NULL ORDER BY d.ip") as $r) {
-        $agents[] = ['id' => (int) $r['id'], 'label' => displayName($r), 'ip' => $r['ip'], 'lastPush' => $r['smart_push'], 'disks' => (int) $r['disks']];
-    }
-    $out = ['disks' => $disks, 'agents' => $agents, 'tempMax' => (int) $s['smart_temp_max'], 'staleHours' => (int) $s['smart_stale_hours']];
-    if (is_admin()) {
-        $cand = [];
-        foreach ($db->query("SELECT id, name, hostname, vendor, mac, INET_NTOA(ip) AS ip, device_type FROM devices
-                              WHERE is_virtual = 0 AND smart_key IS NULL AND ip IS NOT NULL
-                              ORDER BY device_type IN ('" . implode("','", SMART_HOST_TYPES) . "') DESC, ip") as $r) {
-            $cand[] = ['id' => (int) $r['id'], 'label' => displayName($r) . ' (' . $r['ip'] . ')',
-                       'likely' => in_array($r['device_type'], SMART_HOST_TYPES, true)];
-        }
-        $out['candidates'] = $cand;
-        $out['pushUrl'] = smartBaseUrl();
-    }
-    return $out;
-}
-
-// Adresse, unter der Agenten im Heimnetz netmon erreichen: eigene IP + Pfad (auch hinter einem Reverse-Proxy richtig)
-function smartBaseUrl(): string
-{
-    $path = rtrim(str_replace('\\', '/', dirname($_SERVER['SCRIPT_NAME'] ?? '/netmon/api.php')), '/');
-    $ip = (string) ($_SERVER['SERVER_ADDR'] ?? '');
-    if ($ip === '' || $ip === '::1' || str_starts_with($ip, '127.') || str_contains($ip, ':')) {
-        $host = (string) ($_SERVER['HTTP_HOST'] ?? 'localhost');
-        return (!empty($_SERVER['HTTPS']) ? 'https://' : 'http://') . $host . $path;
-    }
-    $port = (int) ($_SERVER['SERVER_PORT'] ?? 80);
-    return 'http://' . $ip . (!in_array($port, [80, 443], true) ? ":$port" : '') . $path;
-}
-
-// Verlauf einer Platte; ab 90 Tagen als Tageswerte
-function smartDisk(int $id, string $range): array
-{
-    $db = db();
-    $st = $db->prepare('SELECT sd.*, d.name AS d_name, d.hostname AS d_hostname, d.vendor AS d_vendor, d.mac AS d_mac
-                          FROM smart_disks sd JOIN devices d ON d.id = sd.device_id WHERE sd.id = ?');
-    $st->execute([$id]);
-    $d = $st->fetch();
-    if (!$d) {
-        throw new InvalidArgumentException('Platte nicht gefunden');
-    }
-    $days = match ($range) { '7d' => 7, '365d' => 365, 'all' => 36500, default => 30 };
-    $daily = $days > 90;
-    $from = date('Y-m-d H:i:s', time() - $days * 86400);
-    $sql = $daily
-        ? 'SELECT DATE(ts) AS t, MIN(health) AS health, MAX(temp) AS temp, MAX(poh) AS poh, MAX(realloc) AS realloc, MAX(pending) AS pending,
-                  MAX(uncorr) AS uncorr, MAX(crc) AS crc, MAX(media_err) AS media_err, MAX(used_pct) AS used_pct, MIN(spare) AS spare
-             FROM smart_readings WHERE disk_id = ? AND ts >= ? GROUP BY DATE(ts) ORDER BY t'
-        : 'SELECT ts AS t, health, temp, poh, realloc, pending, uncorr, crc, media_err, used_pct, spare
-             FROM smart_readings WHERE disk_id = ? AND ts >= ? ORDER BY ts';
-    $st = $db->prepare($sql);
-    $st->execute([$id, $from]);
-    $points = [];
-    foreach ($st as $r) {
-        $points[] = array_map(fn($v) => $v === null ? null : (is_numeric($v) ? (int) $v : $v), $r);
-    }
-    return [
-        'id' => (int) $d['id'], 'host' => displayName(['name' => $d['d_name'], 'hostname' => $d['d_hostname'], 'vendor' => $d['d_vendor'], 'mac' => $d['d_mac']]),
-        'range' => $range, 'daily' => $daily, 'points' => $points,
-        'attrs' => json_decode((string) ($d['attrs'] ?? '[]'), true) ?: [],
-        'baseline' => json_decode((string) ($d['baseline'] ?? 'null'), true),
-    ];
-}
-
-// Schlüssel für den Agenten erzeugen (oder erneuern – der alte gilt dann nicht mehr)
-function smartAgent(array $in): array
-{
-    $id = (int) ($in['deviceId'] ?? 0);
-    $st = db()->prepare('SELECT id, name, hostname, vendor, mac FROM devices WHERE id = ? AND is_virtual = 0');
-    $st->execute([$id]);
-    $dev = $st->fetch();
-    if (!$dev) {
-        throw new InvalidArgumentException('Gerät nicht gefunden');
-    }
-    $key = bin2hex(random_bytes(20));
-    db()->prepare('UPDATE devices SET smart_key = ? WHERE id = ?')->execute([hash('sha256', $key), $id]);
-    return ['ok' => true, 'key' => $key, 'device' => displayName($dev), 'url' => smartBaseUrl()];
-}
-
-function smartAgentRemove(array $in): array
-{
-    db()->prepare('UPDATE devices SET smart_key = NULL, smart_push = NULL WHERE id = ?')->execute([(int) ($in['deviceId'] ?? 0)]);
-    return ['ok' => true];
-}
-
-// Name vergeben oder Platte ausmustern (ausgeblendet, keine Warnungen mehr – z. B. nach dem Ausbau)
-function smartDiskSave(array $in): array
-{
-    $id = (int) ($in['id'] ?? 0);
-    $name = trim((string) ($in['name'] ?? ''));
-    if (mb_strlen($name) > 64) {
-        throw new InvalidArgumentException('Name zu lang (höchstens 64 Zeichen)');
-    }
-    $st = db()->prepare('UPDATE smart_disks SET name = ?, retired = ?, stale = IF(? = 1, stale, 0) WHERE id = ?');
-    $retired = !empty($in['retired']) ? 1 : 0;
-    $st->execute([$name !== '' ? $name : null, $retired, $retired, $id]);
-    return ['ok' => true];
-}
-
-function smartDiskDelete(array $in): array
-{
-    db()->prepare('DELETE FROM smart_disks WHERE id = ?')->execute([(int) ($in['id'] ?? 0)]);
-    return ['ok' => true];
-}
-
-// ---------------------------------------------------------------
 // Einstellungen
 // ---------------------------------------------------------------
 
@@ -1405,9 +1247,6 @@ function settingsSave(array $in): array
         'keep_event_days'     => fn($v) => (int) $v >= 7 && (int) $v <= 3650,
         'keep_scan_days'      => fn($v) => (int) $v >= 1 && (int) $v <= 365,
         'keep_history_days'   => fn($v) => (int) $v >= 1 && (int) $v <= 90,
-        'keep_smart_days'     => fn($v) => (int) $v >= 30 && (int) $v <= 3650,
-        'smart_temp_max'      => fn($v) => (int) $v >= 35 && (int) $v <= 80,
-        'smart_stale_hours'   => fn($v) => in_array((int) $v, [2, 3, 6, 12, 24, 48], true),
         'led_off'             => fn($v) => $v === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v),
         'led_on'              => fn($v) => $v === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v),
     ];
@@ -1416,8 +1255,6 @@ function settingsSave(array $in): array
         'offline_after' => 'Offline nach (1–20 Scans)', 'hide_offline_days' => 'Offline-Geräte ausblenden', 'speedtest_interval' => 'Speedtest-Intervall', 'speedtest_tool' => 'Speedtest-Programm', 'librespeed_server' => 'LibreSpeed-Server (Nummer, 0 = automatisch)',
         'keep_speedtest_days' => 'Speedtest-Rohdaten (1–365 Tage)', 'keep_event_days' => 'Ereignisse (7–3650 Tage)',
         'keep_scan_days' => 'Scan-Protokoll (1–365 Tage)', 'keep_history_days' => 'Verlauf (1–90 Tage)',
-        'keep_smart_days' => 'Festplatten-Verlauf (30–3650 Tage)', 'smart_temp_max' => 'Festplatte zu warm ab (35–80 °C)',
-        'smart_stale_hours' => 'Festplatte: Agent meldet nicht mehr nach',
         'led_off' => 'LEDs aus (Uhrzeit)', 'led_on' => 'LEDs an (Uhrzeit)',
     ];
     $save = [];

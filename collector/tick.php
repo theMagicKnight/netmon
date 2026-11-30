@@ -59,16 +59,6 @@ if ($s['led_off'] !== '' && $hm === $s['led_off']) {
     $run('leds', ['an']);
 }
 
-// Festplatten: stündlich prüfen, ob sich ein Agent nicht mehr meldet
-if ($minute % 60 === 13) {
-    require_once __DIR__ . '/smart_lib.php';
-    try {
-        smart_check_stale($db, $s);
-    } catch (PDOException $e) {
-        error_log('netmon tick smart: ' . $e->getMessage());
-    }
-}
-
 // Nächtliches Aufräumen um 3:30 Uhr
 if ($minute === 3 * 60 + 30) {
     $run('cleanup');

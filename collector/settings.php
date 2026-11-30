@@ -19,9 +19,6 @@ const NETMON_DEFAULTS = [
     'keep_event_days'     => 365,
     'keep_scan_days'      => 30,
     'keep_history_days'   => 7,     // Verlauf Port-Verkehr / AP-Status (je Minute)
-    'keep_smart_days'     => 730,   // Verlauf der Festplatten-Werte (SMART)
-    'smart_temp_max'      => 55,    // Festplatte: Warnung ab dieser Temperatur (°C)
-    'smart_stale_hours'   => 3,     // Festplatte: Warnung, wenn der Agent so lange nichts meldet
     'led_off'             => '',     // Switch-LEDs aus um HH:MM (leer = nie)
     'led_on'              => '',     // … und wieder an um HH:MM
     'scan_request'        => 0,      // „Jetzt scannen“ aus der Oberfläche
@@ -42,29 +39,8 @@ function netmon_pdo(array $cfg): PDO
     ]);
 }
 
-// Version 13: Tabellen für die Festplatten-Überwachung (gleich lautend in sql/schema.sql und sql/migrate-v13.sql)
-const NETMON_SQL_V13 = [
-    "ALTER TABLE device_events MODIFY event ENUM('neu','online','offline','ip_wechsel','port','smart') NOT NULL",
-    'CREATE TABLE IF NOT EXISTS smart_disks (
-        id INT UNSIGNED AUTO_INCREMENT PRIMARY KEY, device_id INT UNSIGNED NOT NULL, ident VARCHAR(160) NOT NULL UNIQUE,
-        serial VARCHAR(64) NULL, model VARCHAR(96) NULL, family VARCHAR(96) NULL, firmware VARCHAR(32) NULL,
-        capacity BIGINT UNSIGNED NULL, protocol VARCHAR(8) NULL, dev VARCHAR(64) NULL, name VARCHAR(64) NULL,
-        retired TINYINT(1) NOT NULL DEFAULT 0, standby TINYINT(1) NOT NULL DEFAULT 0, stale TINYINT(1) NOT NULL DEFAULT 0,
-        state ENUM(\'ok\',\'warn\',\'bad\') NOT NULL DEFAULT \'ok\', state_info VARCHAR(160) NULL,
-        attrs MEDIUMTEXT NULL, baseline TEXT NULL,
-        first_seen DATETIME NOT NULL, last_seen DATETIME NOT NULL, last_read DATETIME NULL,
-        INDEX idx_dev (device_id),
-        CONSTRAINT fk_sd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE) ENGINE=InnoDB',
-    'CREATE TABLE IF NOT EXISTS smart_readings (
-        disk_id INT UNSIGNED NOT NULL, ts DATETIME NOT NULL, health TINYINT NULL, temp SMALLINT NULL,
-        poh INT UNSIGNED NULL, realloc INT UNSIGNED NULL, pending INT UNSIGNED NULL, uncorr INT UNSIGNED NULL,
-        crc INT UNSIGNED NULL, media_err INT UNSIGNED NULL, used_pct SMALLINT UNSIGNED NULL, spare SMALLINT UNSIGNED NULL,
-        PRIMARY KEY (disk_id, ts), INDEX idx_ts (ts),
-        CONSTRAINT fk_sr_disk FOREIGN KEY (disk_id) REFERENCES smart_disks(id) ON DELETE CASCADE) ENGINE=InnoDB',
-];
-
 // Datenbank automatisch auf den aktuellen Stand bringen (neue Spalten), einmal pro Version
-const NETMON_SCHEMA = 13;
+const NETMON_SCHEMA = 12;
 
 function netmon_upgrade(PDO $db): void
 {
@@ -150,18 +126,6 @@ function netmon_upgrade(PDO $db): void
         $db->exec("ALTER TABLE users MODIFY role ENUM('admin','family','viewer') NOT NULL DEFAULT 'viewer'");
         if (!$db->query("SHOW COLUMNS FROM users LIKE 'ui_mode'")->fetch()) {
             $db->exec("ALTER TABLE users ADD COLUMN ui_mode ENUM('einfach','profi') NOT NULL DEFAULT 'profi' AFTER role");
-        }
-    }
-    // Version 13: Festplatten-Überwachung (SMART-Werte, die ein Agent auf dem Rechner per Cron schickt)
-    if ($v < 13) {
-        foreach (NETMON_SQL_V13 as $sql) {
-            $db->exec($sql);
-        }
-        if (!$db->query("SHOW COLUMNS FROM devices LIKE 'smart_key'")->fetch()) {
-            $db->exec('ALTER TABLE devices ADD COLUMN smart_key CHAR(64) NULL AFTER sw_info, ADD UNIQUE INDEX idx_smart_key (smart_key)');
-        }
-        if (!$db->query("SHOW COLUMNS FROM devices LIKE 'smart_push'")->fetch()) {
-            $db->exec('ALTER TABLE devices ADD COLUMN smart_push DATETIME NULL AFTER smart_key');
         }
     }
     netmon_set($db, 'schema_version', NETMON_SCHEMA);

@@ -41,7 +41,6 @@ $ico = [
     'ping'   => '<path d="M3 12h4l3-8 4 16 3-8h4"/>',
     'devs'   => '<rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M8 20h8"/>',
     'bolt'   => '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
-    'disk'   => '<rect x="3.5" y="3" width="17" height="18" rx="2"/><circle cx="12" cy="10.5" r="4"/><path d="M12 10.5h.01M8 17.5h8"/>',
 ];
 $svg = fn($k) => '<svg viewBox="0 0 24 24" aria-hidden="true">' . $ico[$k] . '</svg>';
 
@@ -49,7 +48,6 @@ $views = [['#tabTree', 'Netzwerk', 'net']];
 if ($speedOn) { $views[] = ['#tabSpeed', 'Speedtest', 'speed']; }
 $views[] = ['#tabEvents', 'Ereignisse', 'events'];
 $views[] = ['#tabDevices', 'Geräte', 'dev'];
-$views[] = ['#tabDisks', 'Platten', 'disk'];
 $views[] = ['#tabSettings', 'Einstellungen', 'set'];
 ?>
 <!doctype html>
@@ -91,7 +89,7 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
   <nav class="side-nav" id="sideNav">
     <span class="eyebrow">Navigation</span>
     <?php foreach ($views as $i => [$t, $label, $k]): ?>
-      <button type="button" data-tab="<?= $t ?>" class="<?= $i === 0 ? 'active' : '' ?>"><?= $svg($k) ?><?= $label ?><?php if ($t === '#tabDevices'): ?><span class="count" id="navDevCount"></span><?php endif; ?><?php if ($t === '#tabDisks'): ?><span class="count" id="navDiskCount"></span><?php endif; ?></button>
+      <button type="button" data-tab="<?= $t ?>" class="<?= $i === 0 ? 'active' : '' ?>"><?= $svg($k) ?><?= $label ?><?php if ($t === '#tabDevices'): ?><span class="count" id="navDevCount"></span><?php endif; ?></button>
     <?php endforeach; ?>
   </nav>
   <div class="side-foot">
@@ -216,7 +214,6 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
             <button class="chip" data-type="neu">Neu <span></span></button>
             <button class="chip" data-type="ip_wechsel">IP-Wechsel <span></span></button>
             <button class="chip" data-type="port">Ports <span></span></button>
-            <button class="chip" data-type="smart">Platten <span></span></button>
           </div>
           <div class="d-flex align-items-center gap-2 mt-2 small">
             <span class="text-body-secondary" id="evtCount"></span>
@@ -258,23 +255,6 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
           <?php if ($admin): ?><button type="button" class="btn btn-ghost btn-sm" id="devAddVirtual">+ Gerät ohne IP</button><?php endif; ?>
         </div>
         <div class="list-group list-group-flush rounded-3 border" id="devList"></div>
-      </section>
-
-      <!-- Platten (SMART) -->
-      <section class="tab-pane fade" id="tabDisks">
-        <div class="d-flex flex-wrap align-items-center gap-2 mb-3">
-          <div class="small text-body-secondary me-auto" id="diskCount"></div>
-          <div class="form-check form-switch m-0 small">
-            <input class="form-check-input" type="checkbox" id="diskRetired">
-            <label class="form-check-label" for="diskRetired">Ausgemusterte zeigen</label>
-          </div>
-          <?php if ($admin): ?><button type="button" class="btn btn-ghost btn-sm" id="diskAgentAdd">+ Agent einrichten</button><?php endif; ?>
-        </div>
-        <div class="row g-2 g-md-3" id="diskCards"></div>
-        <div class="panel mt-3" id="diskAgentPanel">
-          <div class="panel-head"><span class="eyebrow">Agenten</span><span class="small text-body-secondary ms-2">Rechner, die ihre Platten melden</span></div>
-          <div class="panel-body"><div class="row-list" id="diskAgents"></div></div>
-        </div>
       </section>
 
       <!-- Einstellungen -->
@@ -355,21 +335,6 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
                 </div>
               </div>
 
-              <div class="panel-head border-top pt-3"><span class="eyebrow">Festplatten</span></div>
-              <div class="panel-body">
-                <div class="set-row">
-                  <div class="txt"><div class="t">Zu warm ab</div><div class="d">Ab dieser Temperatur wird eine Platte gelb und es gibt ein Ereignis (°C). Üblich: 50–55, SSDs vertragen etwas mehr.</div></div>
-                  <div class="ctl"><input class="form-control" type="number" min="35" max="80" name="smart_temp_max"></div>
-                </div>
-                <div class="set-row">
-                  <div class="txt"><div class="t">Agent meldet sich nicht</div><div class="d">Danach werden seine Platten grau und es gibt ein Ereignis (Agent meldet stündlich).</div></div>
-                  <div class="ctl"><select class="form-select" name="smart_stale_hours">
-                    <option value="2">nach 2 Stunden</option><option value="3">nach 3 Stunden</option><option value="6">nach 6 Stunden</option>
-                    <option value="12">nach 12 Stunden</option><option value="24">nach 1 Tag</option><option value="48">nach 2 Tagen</option>
-                  </select></div>
-                </div>
-              </div>
-
               <div class="panel-head border-top pt-3"><span class="eyebrow">Aufbewahrung</span></div>
               <div class="panel-body">
                 <div class="set-row">
@@ -387,10 +352,6 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
                 <div class="set-row">
                   <div class="txt"><div class="t">Verlauf Switches &amp; Access Points</div><div class="d">Port-Verkehr, CPU, Speicher und Clients je Minute (Tage).</div></div>
                   <div class="ctl"><input class="form-control" type="number" min="1" max="90" name="keep_history_days"></div>
-                </div>
-                <div class="set-row">
-                  <div class="txt"><div class="t">Festplatten-Verlauf</div><div class="d">SMART-Werte je Meldung (Tage). Platten und ihre Startwerte bleiben immer.</div></div>
-                  <div class="ctl"><input class="form-control" type="number" min="30" max="3650" name="keep_smart_days"></div>
                 </div>
                 <div class="text-danger small mt-2" id="setError"></div>
                 <div class="d-flex flex-wrap gap-2 mt-3">
@@ -440,7 +401,7 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
 <!-- Navigation unten (Handy/Tablet) -->
 <nav class="bottom-nav d-lg-none" id="bottomNav">
   <?php foreach ($views as $i => [$t, $label, $k]): ?>
-    <button type="button" data-tab="<?= $t ?>" class="<?= $i === 0 ? 'active' : '' ?>"><?= $svg($k) ?><?= $t === '#tabSettings' ? 'Mehr' : $label ?><?php if ($t === '#tabDisks'): ?><span class="nav-dot d-none" id="navDiskDot"></span><?php endif; ?></button>
+    <button type="button" data-tab="<?= $t ?>" class="<?= $i === 0 ? 'active' : '' ?>"><?= $svg($k) ?><?= $t === '#tabSettings' ? 'Mehr' : $label ?></button>
   <?php endforeach; ?>
 </nav>
 
@@ -618,124 +579,6 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
         <button type="button" class="btn btn-outline-danger me-auto" id="userDelete">Löschen</button>
         <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Abbrechen</button>
         <button type="submit" class="btn btn-accent">Speichern</button>
-      </div>
-    </form>
-  </div>
-</div>
-<?php endif; ?>
-
-<!-- Platte -->
-<div class="modal fade" id="diskModal" tabindex="-1" aria-labelledby="diskModalTitle">
-  <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
-    <form class="modal-content" id="diskForm" novalidate>
-      <div class="modal-header">
-        <div class="min-w-0">
-          <h2 class="modal-title fs-4 text-truncate" id="diskModalTitle">Platte</h2>
-          <div class="small text-body-secondary" id="diskModalSub"></div>
-        </div>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
-      </div>
-      <div class="modal-body">
-        <input type="hidden" name="id">
-        <div class="nm-tabs dev-tabs" id="diskTabs">
-          <button type="button" data-ktab="over" class="active">Übersicht</button>
-          <button type="button" data-ktab="attrs">Alle Werte</button>
-          <?php if ($admin): ?><button type="button" data-ktab="set">Einstellungen</button><?php endif; ?>
-        </div>
-        <div class="disk-pane" data-kpane="over">
-          <div class="disk-verdict mb-3" id="diskVerdict"></div>
-          <div class="row g-2 mb-3" id="diskStats"></div>
-          <div class="btn-group btn-group-sm w-100 mb-2 range-group" role="group" id="diskRange">
-            <button type="button" class="btn btn-ghost" data-range="7d">7 Tage</button>
-            <button type="button" class="btn btn-ghost active" data-range="30d">30 Tage</button>
-            <button type="button" class="btn btn-ghost" data-range="365d">1 Jahr</button>
-            <button type="button" class="btn btn-ghost" data-range="all">Alles</button>
-          </div>
-          <div class="card-box mb-2">
-            <div class="box-title">Fehlerzähler · sollten bei 0 bleiben und nie steigen</div>
-            <div class="chart-box chart-sm"><canvas id="diskErrChart"></canvas></div>
-          </div>
-          <div class="card-box mb-2">
-            <div class="box-title">Temperatur · °C</div>
-            <div class="chart-box chart-sm"><canvas id="diskTempChart"></canvas></div>
-          </div>
-          <dl class="dev-facts mt-3 mb-0" id="diskFacts"></dl>
-        </div>
-        <div class="disk-pane d-none" data-kpane="attrs">
-          <div class="table-responsive rounded-3 border">
-            <table class="table table-sm align-middle mb-0 disk-attr-table">
-              <thead><tr><th>ID</th><th>Attribut</th><th class="text-end">Norm.</th><th class="text-end">Schlechtester</th><th class="text-end">Grenze</th><th class="text-end">Rohwert</th></tr></thead>
-              <tbody id="diskAttrs"></tbody>
-            </table>
-          </div>
-          <p class="small text-body-secondary mt-2 mb-0">„Norm.“ ist der vom Hersteller umgerechnete Wert (meist 100, 200 oder 253 = neu). Unterschreitet er die Grenze, gilt das Attribut als fehlgeschlagen.
-            Fett: die Werte, die netmon überwacht. Zeitpunkt der Messung siehe Übersicht.</p>
-        </div>
-<?php if ($admin): ?>
-        <div class="disk-pane d-none" data-kpane="set">
-          <div class="mb-3">
-            <label class="form-label small-label" for="kName">Name</label>
-            <input class="form-control" id="kName" name="name" maxlength="64" autocomplete="off" placeholder="z. B. PR2100 Schacht 1">
-            <div class="form-text">Leer = Modellbezeichnung. Hilft, Platten im selben Gerät auseinanderzuhalten.</div>
-          </div>
-          <div class="form-check form-switch mb-1">
-            <input class="form-check-input" type="checkbox" id="kRetired" name="retired">
-            <label class="form-check-label" for="kRetired">Ausgemustert</label>
-          </div>
-          <div class="form-text mb-3">Für ausgebaute Platten: ausgeblendet, keine Warnungen mehr, der Verlauf bleibt. Meldet der Agent sie wieder, bleibt sie trotzdem ausgemustert, bis du den Schalter zurücknimmst.</div>
-        </div>
-<?php endif; ?>
-        <div class="text-danger small mt-2" id="diskError"></div>
-      </div>
-      <div class="modal-footer">
-<?php if ($admin): ?>
-        <button type="button" class="btn btn-outline-danger me-auto d-none" id="diskDelete">Löschen</button>
-        <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Schließen</button>
-        <button type="submit" class="btn btn-accent d-none" id="diskSave">Speichern</button>
-<?php else: ?>
-        <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Schließen</button>
-<?php endif; ?>
-      </div>
-    </form>
-  </div>
-</div>
-
-<?php if ($admin): ?>
-<!-- Festplatten-Agent einrichten -->
-<div class="modal fade" id="agentModal" tabindex="-1" aria-labelledby="agentModalTitle">
-  <div class="modal-dialog modal-lg modal-fullscreen-sm-down modal-dialog-scrollable">
-    <form class="modal-content" id="agentForm" novalidate>
-      <div class="modal-header">
-        <h2 class="modal-title fs-4" id="agentModalTitle">Festplatten-Agent einrichten</h2>
-        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button>
-      </div>
-      <div class="modal-body">
-        <p class="small text-body-secondary">Der Agent ist ein kleines Skript auf dem Rechner, in dem die Platten stecken. Es liest sie stündlich mit
-          <code>smartctl</code> aus und schickt die Werte hierher. Schlafende Platten weckt es nicht.</p>
-        <div class="mb-3" id="agentPickRow">
-          <label class="form-label small-label" for="aDevice">Rechner</label>
-          <select class="form-select" id="aDevice" name="deviceId"></select>
-        </div>
-        <div class="mb-3">
-          <label class="form-label small-label" for="aUrl">Adresse von netmon aus Sicht dieses Rechners</label>
-          <input class="form-control mono" id="aUrl" name="url" autocomplete="off">
-          <div class="form-text">Am besten die IP im Heimnetz – der Agent schickt nur ins LAN.</div>
-        </div>
-        <div class="d-none" id="agentResult">
-          <div class="small-label mb-1">1. Auf dem Rechner einfügen (Terminal bzw. per SSH)</div>
-          <div class="cmd-box mb-1"><pre id="agentCmd"></pre><button type="button" class="btn btn-ghost btn-sm" data-copy="agentCmd">Kopieren</button></div>
-          <div class="form-text mb-3">Installiert bei Bedarf <code>smartmontools</code>, legt <code>/etc/netmon-smart.conf</code> und einen stündlichen Cron an und meldet sofort.
-            Auf einem NAS, an dem du als root angemeldet bist, ohne <code>sudo</code>. Ohne curl:</div>
-          <div class="cmd-box mb-3"><pre id="agentCmdWget"></pre><button type="button" class="btn btn-ghost btn-sm" data-copy="agentCmdWget">Kopieren</button></div>
-          <div class="small-label mb-1">2. Fertig</div>
-          <p class="small mb-0">Nach der ersten Meldung erscheinen die Platten hier. Der Schlüssel wird nur jetzt angezeigt – neu erzeugen ersetzt ihn.</p>
-        </div>
-        <div class="text-danger small mt-2" id="agentError"></div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-outline-danger me-auto d-none" id="agentRemove">Agent entfernen</button>
-        <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Schließen</button>
-        <button type="submit" class="btn btn-accent" id="agentGo">Schlüssel erzeugen</button>
       </div>
     </form>
   </div>
