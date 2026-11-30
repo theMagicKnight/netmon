@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.21.0 – 2026-11-30
+
+- **Belegung der Platten:** Der Agent `netmon-smart` (jetzt Version 2) meldet zusätzlich, wie voll jedes Dateisystem ist
+  (`df`), und auf welchen Platten es liegt (über `/sys`, auch durch RAID und LVM hindurch). Im Reiter **Platten** steht
+  unter jeder Platte ein Balken je Dateisystem mit freiem Platz; Dateisysteme über mehrere Platten (z. B. RAID im NAS)
+  stehen beim Agenten. `df` weckt keine schlafenden Platten.
+- **Zuwachs und Prognose:** aus den Tageswerten der letzten 30 Tage, z. B. „+63 GB/Woche · voll in ca. 19 Tagen“
+  (im Platten-Dialog unter „Belegung“, auf der Karte, wenn es in unter 6 Monaten eng wird).
+- **Ereignis „Speicher fast voll“**, sobald ein Dateisystem die Grenze überschreitet; neue Einstellung „Speicher fast voll ab“
+  (`vol_warn_pct`, 90 %). Balken gelb ab der Grenze, rot ab 98 %.
+- Veraltete Agenten zeigt der Reiter Platten mit einem Befehl zum Aktualisieren an – Konfiguration und Schlüssel bleiben,
+  kein neuer Schlüssel nötig. Ältere Agenten melden ihre Platten weiter wie bisher, nur ohne Belegung.
+- Laufzeit „1 Jahr“ statt „1 Jahre“.
+- Datenbank Version 14 (Tabellen `smart_volumes`, `smart_volume_days`; Spalte `devices.smart_agent`), wird automatisch ergänzt.
+
 ## 1.20.1 – 2026-11-30
 
 - Paket neu zusammengestellt: 1.20.0 war unvollständig im Umlauf (App-Dateien außerhalb von `netmon/`, dazu fehlten

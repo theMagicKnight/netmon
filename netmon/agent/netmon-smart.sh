@@ -9,11 +9,15 @@
 #   sudo netmon-smart --uninstall                                       Cron und Konfiguration entfernen
 #
 # Schlafende Platten werden nicht geweckt (smartctl -n standby).
+# Ab Version 2 meldet er auch, wie voll die Dateisysteme sind (df) und auf welchen Platten sie liegen.
+#
+# Aktualisieren (Konfiguration und Schlüssel bleiben):
+#   sudo curl -fsSL http://SERVER/netmon/agent/netmon-smart.sh -o /usr/local/bin/netmon-smart && sudo netmon-smart
 # Braucht: smartctl (Paket smartmontools) und curl oder wget. Läuft mit sh/bash/busybox.
 # Eigene Geräteliste (z. B. für USB-Gehäuse, die --scan nicht erkennt) in /etc/netmon-smart.conf:
 #   DEVICES="/dev/sda -d sat;/dev/sdb -d sat"
 
-VERSION=1
+VERSION=2
 CONF=/etc/netmon-smart.conf
 CRON=/etc/cron.d/netmon-smart
 SELF=/usr/local/bin/netmon-smart
@@ -147,12 +151,61 @@ for LINE in $DEVICES; do
   IFS=';'
 done
 IFS=$OLDIFS
+printf '],"fs":[' >> "$TMP"
+
+# ---------------------------------------------------------------
+# Belegung: echte Dateisysteme aus df, je Dateisystem die Platten darunter (über /sys aufgelöst, auch RAID/LVM)
+# df liest nur die Verwaltungsdaten im Speicher und weckt keine Platten.
+# ---------------------------------------------------------------
+# Name in /sys/class/block (sda1, md1, dm-0, nvme0n1p2) -> ganze Platten; Subshell, damit die Rekursion eigene Variablen hat
+blk_disks() (
+  n=$1; depth=${2:-0}
+  [ "$depth" -gt 6 ] && exit 0
+  if [ -e "/sys/class/block/$n/partition" ]; then
+    p=$(readlink -f "/sys/class/block/$n" 2>/dev/null); p=${p%/*}
+    blk_disks "${p##*/}" $((depth + 1))
+  elif [ -n "$(ls "/sys/class/block/$n/slaves" 2>/dev/null)" ]; then
+    for sl in $(ls "/sys/class/block/$n/slaves"); do blk_disks "$sl" $((depth + 1)); done
+  elif [ -e "/sys/class/block/$n" ]; then
+    printf '%s ' "$n"
+  fi
+)
+
+TAB=$(printf '\t')
+FSN=0; SEEN=" "
+FSL=$(mktemp 2>/dev/null || echo /tmp/netmon-smart-fs.$$)
+{ df -kP 2>/dev/null || df -k 2>/dev/null; } | awk 'NR > 1 && $1 ~ /^\/dev\// && NF >= 6 {
+    m = $6; for (i = 7; i <= NF; i++) m = m " " $i; print $2 "\t" $3 "\t" $4 "\t" $1 "\t" m }' > "$FSL"
+while IFS="$TAB" read -r SZ US AV SRC MNT; do
+  case "$SZ$US$AV" in *[!0-9]*|"") continue ;; esac
+  [ "$SZ" -ge 262144 ] || continue                         # kleiner als 256 MB: Boot-Partitionen u. Ä.
+  case "$SRC" in /dev/loop*|/dev/zram*|/dev/ram*) continue ;; esac
+  case "$MNT" in /boot|/boot/*|/snap/*|/var/snap/*|/var/lib/docker/*|/run/*|/dev/*|/sys/*|/proc/*) continue ;; esac
+  # Gerätenummer und Typ aus mountinfo (Leerzeichen stehen dort als \040)
+  MI=$(MNT_ESC=$(printf '%s' "$MNT" | sed 's/ /\\040/g') awk '$5 == ENVIRON["MNT_ESC"] {
+         for (i = 7; i <= NF; i++) if ($i == "-") { r = $3 " " $(i + 1) } } END { print r }' /proc/self/mountinfo 2>/dev/null)
+  MM=${MI%% *}; FT=${MI#* }; [ "$MI" = "" ] && { MM=""; FT=""; }
+  KEYID=${MM:-$SRC}
+  case "$SEEN" in *" $KEYID "*) continue ;; esac            # dasselbe Dateisystem mehrfach eingehängt
+  SEEN="$SEEN$KEYID "
+  B=""
+  [ -n "$MM" ] && B=$(readlink -f "/sys/dev/block/$MM" 2>/dev/null) && B=${B##*/}
+  [ -n "$B" ] && [ -e "/sys/class/block/$B" ] || B=$(readlink -f "$SRC" 2>/dev/null || echo "$SRC")
+  B=${B##*/}
+  DISKS=$(blk_disks "$B" | tr ' ' '\n' | awk 'NF && !s[$0]++' | tr '\n' ' ' | sed 's/ $//')
+  [ $FSN -gt 0 ] && printf ',' >> "$TMP"
+  printf '{"mount":%s,"src":%s,"type":%s,"size":%s,"used":%s,"avail":%s,"disks":%s}' \
+    "$(printf '%s' "$MNT" | jstr)" "$(printf '%s' "$SRC" | jstr)" "$(printf '%s' "$FT" | jstr)" "$SZ" "$US" "$AV" \
+    "$(printf '%s' "$DISKS" | jstr)" >> "$TMP"
+  FSN=$((FSN + 1))
+done < "$FSL"
+rm -f "$FSL"
 printf ']}\n' >> "$TMP"
 
 if [ "$TEST" = 1 ]; then
   cat "$TMP"
   say ""
-  say "($N Platten, smartctl $SV, $( [ $JSON = 1 ] && echo JSON || echo Text ) – nichts gesendet)"
+  say "($N Platten, $FSN Dateisysteme, smartctl $SV, $( [ $JSON = 1 ] && echo JSON || echo Text ) – nichts gesendet)"
   exit 0
 fi
 
@@ -170,7 +223,7 @@ case "$RESP" in
   *'"ok":true'*)
     # kurze Zusammenfassung je Platte: dev Zustand Info
     SUM=$(printf '%s' "$RESP" | sed 's/},{/}\n{/g' | sed -n 's/.*"dev":"\([^"]*\)".*"state":"\([a-z]*\)".*"info":"\([^"]*\)".*/\1 \2 (\3)/p; s/.*"dev":"\([^"]*\)".*"skipped":"\([^"]*\)".*/\1 übersprungen (\2)/p' | sed 's#\\/#/#g' | tr '\n' ';' | sed 's/;$//; s/;/; /g')
-    say "$STAMP ok – $N Platten gemeldet: $SUM" ;;
+    say "$STAMP ok – $N Platten, $FSN Dateisysteme gemeldet: $SUM" ;;
   *)
     say "$STAMP FEHLER beim Senden an $TARGET: $RESP"
     exit 1 ;;

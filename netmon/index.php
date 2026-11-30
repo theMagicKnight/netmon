@@ -368,6 +368,10 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
                     <option value="12">nach 12 Stunden</option><option value="24">nach 1 Tag</option><option value="48">nach 2 Tagen</option>
                   </select></div>
                 </div>
+                <div class="set-row">
+                  <div class="txt"><div class="t">Speicher fast voll ab</div><div class="d">Ab dieser Belegung wird der Balken gelb und es gibt ein Ereignis (%). Braucht den Agenten ab Version 2.</div></div>
+                  <div class="ctl"><input class="form-control" type="number" min="50" max="99" name="vol_warn_pct"></div>
+                </div>
               </div>
 
               <div class="panel-head border-top pt-3"><span class="eyebrow">Aufbewahrung</span></div>
@@ -645,6 +649,10 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
         <div class="disk-pane" data-kpane="over">
           <div class="disk-verdict mb-3" id="diskVerdict"></div>
           <div class="row g-2 mb-3" id="diskStats"></div>
+          <div class="card-box mb-3 d-none" id="diskVolBox">
+            <div class="box-title">Belegung</div>
+            <div id="diskVols"></div>
+          </div>
           <div class="btn-group btn-group-sm w-100 mb-2 range-group" role="group" id="diskRange">
             <button type="button" class="btn btn-ghost" data-range="7d">7 Tage</button>
             <button type="button" class="btn btn-ghost active" data-range="30d">30 Tage</button>

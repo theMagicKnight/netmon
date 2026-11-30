@@ -1,6 +1,6 @@
 # netmon – Handbuch
 
-Stand: Version 1.20 · November 2026
+Stand: Version 1.21 · November 2026
 
 netmon zeigt dir dein Heimnetz auf einen Blick: welche Geräte da sind, wo sie hängen, wie schnell die Leitungen
 laufen, was der Internetanschluss leistet – und lässt dich Switches, Router und Access Points direkt abfragen und
@@ -219,7 +219,7 @@ Klick auf ein Gerät öffnet den Dialog:
   Gleichmäßiger wird es mit einem festen Server unter *Einstellungen → LibreSpeed-Server*: Nummer aus
   `librespeed-cli --list`, z. B. 50 = Frankfurt (Clouvider); 0 = automatisch.
 - **Ereignisse:** neu, offline, wieder online, IP-Wechsel, Port-Änderungen (Link da/weg, Tempo, gesperrt/freigegeben),
-  DSL-Neusynchronisation, Festplatten (Fehlerzähler steigt, zu warm, Agent stumm).
+  DSL-Neusynchronisation, Festplatten (Fehlerzähler steigt, zu warm, Speicher fast voll, Agent stumm).
 - **Platten:** Festplatten aller Rechner mit Agent, Ampel je Platte – siehe [Kapitel 8](#8-festplatten-überwachen-smart).
 - **Geräte:** Tabelle aller Geräte, filterbar.
 
@@ -447,6 +447,7 @@ netmon sammelt sie im Reiter **Platten** und meldet sich, sobald einer davon ste
 - Der Agent ist ein Shell-Skript für `sh`, `bash` und `busybox`. Er versteht die JSON-Ausgabe neuer `smartctl`-Versionen
   (ab 7.0) und die Textausgabe älterer Versionen, wie sie auf NAS-Firmware üblich sind. SATA, NVMe, SAS und die meisten
   USB-Gehäuse werden erkannt.
+- Ab Agent-Version 2 meldet er auch die **Belegung** der Dateisysteme (`df`), siehe [8.5](#85-belegung).
 - Platten werden an **Modell + Seriennummer** erkannt. Baust du eine Platte in einen anderen Rechner um, behält sie
   ihren Verlauf.
 
@@ -505,8 +506,34 @@ Ein Klick auf eine Platte zeigt:
   Meldet der Agent sie wieder, bleibt sie ausgemustert, bis du den Schalter zurücknimmst.
   „Ausgemusterte zeigen“ über der Liste blendet sie wieder ein.
 
-Die Einstellungen dazu (Temperaturgrenze, wann ein Agent als stumm gilt, wie lange der Verlauf bleibt) stehen im
-[Kapitel 11](#11-einstellungen).
+### 8.5 Belegung
+
+Der Agent meldet ab Version 2 auch, wie voll jedes Dateisystem ist. Er liest dafür `df` und findet über `/sys` heraus,
+auf welchen Platten ein Dateisystem liegt – auch durch RAID (`/dev/md…`) und LVM hindurch. `df` liest nur
+Verwaltungsdaten aus dem Speicher und weckt keine schlafenden Platten.
+
+- **Auf der Platte:** Liegt ein Dateisystem auf genau einer Platte, steht unter ihr ein Balken mit Prozent und freiem
+  Platz, z. B. `/` oder `/mnt/backup`.
+- **Beim Agenten:** Dateisysteme über mehrere Platten (z. B. das RAID im NAS) oder auf Platten ohne SMART stehen unter
+  **Agenten** beim Rechner, mit dem Hinweis, auf welchen Platten sie liegen.
+- **Farben:** grün, gelb ab der Grenze „Speicher fast voll ab“ (Standard 90 %), rot ab 98 %.
+- **Zuwachs:** netmon merkt sich je Dateisystem einen Wert pro Tag. Nach einer Woche steht im Platten-Dialog unter
+  „Belegung“ der Zuwachs der letzten 30 Tage und, wenn es eng wird, wann das Dateisystem voll ist
+  (z. B. „+63 GB/Woche · voll in ca. 19 Tagen“). Auf der Karte erscheint die Prognose, sobald es weniger als 6 Monate sind.
+- **Ereignis „Speicher fast voll“**, sobald ein Dateisystem die Grenze überschreitet. Erneut erst, wenn es zwischendurch
+  wieder 2 Prozentpunkte darunter war.
+
+Nicht angezeigt werden kleine Dateisysteme unter 256 MB, `/boot`, Snap- und Docker-Einhängungen sowie `tmpfs`.
+
+**Agent aktualisieren:** Läuft auf einem Rechner noch Version 1, zeigt der Reiter Platten beim Agenten einen Befehl.
+Er ersetzt nur das Skript; Konfiguration und Schlüssel bleiben. Auf dem Rechner einfügen (als root ohne `sudo`):
+
+```
+sudo curl -fsSL http://192.168.5.20/netmon/agent/netmon-smart.sh -o /usr/local/bin/netmon-smart && sudo netmon-smart
+```
+
+Die Einstellungen dazu (Temperaturgrenze, Speicher fast voll, wann ein Agent als stumm gilt, wie lange der Verlauf
+bleibt) stehen im [Kapitel 11](#11-einstellungen).
 
 ---
 
@@ -632,6 +659,7 @@ IP fällt sofort auf.
 | Switch-LEDs | aus um / an um | leer (nie) |
 | Festplatten | Zu warm ab | 55 °C |
 | | Agent meldet sich nicht (2 Stunden bis 2 Tage) | nach 3 Stunden |
+| | Speicher fast voll ab | 90 % |
 | Aufbewahrung | Speedtest-Rohdaten | 30 Tage (danach Tageswerte) |
 | | Ereignisse | 365 Tage |
 | | Scan-Protokoll | 30 Tage |
@@ -724,7 +752,7 @@ install.sh                 Installation/Update
 docs/                      Handbuch, Bilder
 ```
 
-### 14.3 Datenbank (Version 13)
+### 14.3 Datenbank (Version 14)
 
 | Tabelle | Inhalt |
 |---|---|
@@ -743,6 +771,8 @@ docs/                      Handbuch, Bilder
 | `dev_metrics` | Router-Messwerte je Minute (DSL, Internet) |
 | `smart_disks` | Festplatten (Modell, Seriennummer, Ampel, Attribute, Startwerte, Name, ausgemustert) |
 | `smart_readings` | Festplatten-Werte je Meldung (Temperatur, Betriebsstunden, Fehlerzähler) |
+| `smart_volumes` | Belegung je Dateisystem (aktuell) mit Zuordnung zur Platte |
+| `smart_volume_days` | Belegung je Dateisystem und Tag (für Zuwachs und Prognose) |
 
 ---
 

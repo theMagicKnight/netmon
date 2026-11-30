@@ -1248,15 +1248,31 @@ function smartList(): array
                 'pending' => $int($r['pending']), 'uncorr' => $int($r['uncorr']), 'crc' => $int($r['crc']),
                 'mediaErr' => $int($r['media_err']), 'usedPct' => $int($r['used_pct']), 'spare' => $int($r['spare'])],
         'spark' => $spark[(int) $r['id']] ?? [],
+        'volumes' => [],
     ], $rows);
 
+    // Belegung: Dateisysteme, die eindeutig auf einer Platte liegen, an die Platte; der Rest (RAID, LVM, ohne SMART) an den Agenten
+    $vols = smartVolumes($db);
+    $diskIdx = array_flip(array_column($disks, 'id'));
+    $hostVols = [];
+    foreach ($vols as $v) {
+        if ($v['diskId'] !== null && isset($diskIdx[$v['diskId']])) {
+            $disks[$diskIdx[$v['diskId']]]['volumes'][] = $v;
+        } else {
+            $hostVols[$v['deviceId']][] = $v;
+        }
+    }
+    $latest = smartAgentLatest();
+
     $agents = [];
-    foreach ($db->query("SELECT d.id, d.name, d.hostname, d.vendor, d.mac, INET_NTOA(d.ip) AS ip, d.smart_push,
+    foreach ($db->query("SELECT d.id, d.name, d.hostname, d.vendor, d.mac, INET_NTOA(d.ip) AS ip, d.smart_push, d.smart_agent,
                                 (SELECT COUNT(*) FROM smart_disks sd WHERE sd.device_id = d.id AND sd.retired = 0) AS disks
                            FROM devices d WHERE d.smart_key IS NOT NULL ORDER BY d.ip") as $r) {
-        $agents[] = ['id' => (int) $r['id'], 'label' => displayName($r), 'ip' => $r['ip'], 'lastPush' => $r['smart_push'], 'disks' => (int) $r['disks']];
+        $agents[] = ['id' => (int) $r['id'], 'label' => displayName($r), 'ip' => $r['ip'], 'lastPush' => $r['smart_push'], 'disks' => (int) $r['disks'],
+                     'agentVer' => $r['smart_agent'] !== null ? (int) $r['smart_agent'] : null, 'volumes' => $hostVols[(int) $r['id']] ?? []];
     }
-    $out = ['disks' => $disks, 'agents' => $agents, 'tempMax' => (int) $s['smart_temp_max'], 'staleHours' => (int) $s['smart_stale_hours']];
+    $out = ['disks' => $disks, 'agents' => $agents, 'tempMax' => (int) $s['smart_temp_max'], 'staleHours' => (int) $s['smart_stale_hours'],
+            'volWarn' => (int) $s['vol_warn_pct'], 'agentLatest' => $latest, 'agentUrl' => smartBaseUrl() . '/agent/netmon-smart.sh'];
     if (is_admin()) {
         $cand = [];
         foreach ($db->query("SELECT id, name, hostname, vendor, mac, INET_NTOA(ip) AS ip, device_type FROM devices
@@ -1269,6 +1285,49 @@ function smartList(): array
         $out['pushUrl'] = smartBaseUrl();
     }
     return $out;
+}
+
+// Belegung aller Dateisysteme mit Zuwachs der letzten 30 Tage (aus den Tageswerten)
+function smartVolumes(PDO $db): array
+{
+    $trend = [];
+    foreach ($db->query('SELECT device_id, mount, day, used FROM smart_volume_days
+                          WHERE day >= CURDATE() - INTERVAL 30 DAY ORDER BY device_id, mount, day') as $r) {
+        $k = $r['device_id'] . '|' . $r['mount'];
+        $trend[$k]['first'] ??= $r;
+        $trend[$k]['last'] = $r;
+    }
+    $out = [];
+    foreach ($db->query('SELECT device_id, mount, src, fstype, size, used, avail, disks, disk_id, updated FROM smart_volumes
+                          ORDER BY device_id, mount') as $r) {
+        $used = (int) $r['used'];
+        $avail = (int) $r['avail'];
+        $t = $trend[$r['device_id'] . '|' . $r['mount']] ?? null;
+        $perDay = null;
+        if ($t) {
+            $days = (strtotime($t['last']['day']) - strtotime($t['first']['day'])) / 86400;
+            if ($days >= 7) {
+                $perDay = (int) round(((int) $t['last']['used'] - (int) $t['first']['used']) / $days);
+            }
+        }
+        $out[] = [
+            'deviceId' => (int) $r['device_id'], 'diskId' => $r['disk_id'] !== null ? (int) $r['disk_id'] : null,
+            'mount' => $r['mount'], 'src' => $r['src'], 'type' => $r['fstype'], 'disks' => $r['disks'],
+            'size' => (int) $r['size'], 'used' => $used, 'avail' => $avail,
+            'pct' => $used + $avail > 0 ? round($used / ($used + $avail) * 100, 1) : 0,
+            'perDay' => $perDay,                                         // Zuwachs in Byte je Tag (30 Tage), null = zu wenig Daten
+            'fullDays' => $perDay > 0 ? (int) floor($avail / $perDay) : null,
+            'updated' => $r['updated'],
+        ];
+    }
+    return $out;
+}
+
+// neueste Version des Agenten, wie sie netmon zum Herunterladen anbietet
+function smartAgentLatest(): int
+{
+    $head = (string) @file_get_contents(__DIR__ . '/agent/netmon-smart.sh', false, null, 0, 4096);
+    return preg_match('/^VERSION=(\d+)/m', $head, $m) ? (int) $m[1] : 1;
 }
 
 // Adresse, unter der Agenten im Heimnetz netmon erreichen: eigene IP + Pfad (auch hinter einem Reverse-Proxy richtig)
@@ -1408,6 +1467,7 @@ function settingsSave(array $in): array
         'keep_smart_days'     => fn($v) => (int) $v >= 30 && (int) $v <= 3650,
         'smart_temp_max'      => fn($v) => (int) $v >= 35 && (int) $v <= 80,
         'smart_stale_hours'   => fn($v) => in_array((int) $v, [2, 3, 6, 12, 24, 48], true),
+        'vol_warn_pct'        => fn($v) => (int) $v >= 50 && (int) $v <= 99,
         'led_off'             => fn($v) => $v === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v),
         'led_on'              => fn($v) => $v === '' || preg_match('/^([01]\d|2[0-3]):[0-5]\d$/', $v),
     ];
@@ -1418,6 +1478,7 @@ function settingsSave(array $in): array
         'keep_scan_days' => 'Scan-Protokoll (1–365 Tage)', 'keep_history_days' => 'Verlauf (1–90 Tage)',
         'keep_smart_days' => 'Festplatten-Verlauf (30–3650 Tage)', 'smart_temp_max' => 'Festplatte zu warm ab (35–80 °C)',
         'smart_stale_hours' => 'Festplatte: Agent meldet nicht mehr nach',
+        'vol_warn_pct' => 'Speicher fast voll ab (50–99 %)',
         'led_off' => 'LEDs aus (Uhrzeit)', 'led_on' => 'LEDs an (Uhrzeit)',
     ];
     $save = [];

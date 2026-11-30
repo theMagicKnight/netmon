@@ -435,7 +435,95 @@ function smart_store(PDO $db, array $device, array $payload, array $settings): a
         $out[] = ['dev' => $p['dev'], 'model' => $p['model'], 'state' => $state, 'info' => $info ?? 'alles in Ordnung',
                   'temp' => $v['temp'], 'new' => !empty($disk['new'])];
     }
+    // Agent ab Version 2: Belegung der Dateisysteme
+    $db->prepare('UPDATE devices SET smart_agent = ? WHERE id = ?')->execute([max(1, min(255, (int) ($payload['agent'] ?? 1))), $deviceId]);
+    if (isset($payload['fs']) && is_array($payload['fs'])) {
+        smart_store_volumes($db, $deviceId, $payload['fs'], $settings);
+    }
     return $out;
+}
+
+// ---------------------------------------------------------------
+// Belegung der Dateisysteme (df vom Agenten, Werte in KiB)
+// ---------------------------------------------------------------
+
+// Blockgerät aus /sys (sda, nvme0n1, mmcblk0) auf die Schreibweise von smartctl bringen (/dev/sda, /dev/nvme0)
+function smart_blk_norm(string $name): string
+{
+    $name = preg_replace('#^/dev/#', '', trim($name));
+    return preg_replace('/^(nvme\d+)n\d+$/', '$1', $name);
+}
+
+function smart_store_volumes(PDO $db, int $deviceId, array $fs, array $settings): void
+{
+    $warnPct = max(50, min(99, (int) ($settings['vol_warn_pct'] ?? 90)));
+    // Platten dieses Rechners nach Gerätename
+    $byDev = [];
+    $st = $db->prepare('SELECT id, dev FROM smart_disks WHERE device_id = ? AND retired = 0 AND dev IS NOT NULL');
+    $st->execute([$deviceId]);
+    foreach ($st as $r) {
+        $byDev[smart_blk_norm((string) $r['dev'])] = (int) $r['id'];
+    }
+    $old = [];
+    $st = $db->prepare('SELECT mount, warned FROM smart_volumes WHERE device_id = ?');
+    $st->execute([$deviceId]);
+    foreach ($st as $r) {
+        $old[$r['mount']] = (int) $r['warned'];
+    }
+
+    $seen = [];
+    $up = $db->prepare('INSERT INTO smart_volumes (device_id, mount, src, fstype, size, used, avail, disks, disk_id, warned, updated)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, NOW())
+                        ON DUPLICATE KEY UPDATE src = VALUES(src), fstype = VALUES(fstype), size = VALUES(size), used = VALUES(used),
+                          avail = VALUES(avail), disks = VALUES(disks), disk_id = VALUES(disk_id), warned = VALUES(warned), updated = NOW()');
+    $day = $db->prepare('INSERT INTO smart_volume_days (device_id, mount, day, size, used) VALUES (?, ?, CURDATE(), ?, ?)
+                         ON DUPLICATE KEY UPDATE size = VALUES(size), used = VALUES(used)');
+    foreach (array_slice($fs, 0, 64) as $f) {
+        if (!is_array($f)) {
+            continue;
+        }
+        $mount = mb_substr(trim((string) ($f['mount'] ?? '')), 0, 160);
+        $size = (int) ($f['size'] ?? 0) * 1024;
+        $used = (int) ($f['used'] ?? 0) * 1024;
+        $avail = (int) ($f['avail'] ?? 0) * 1024;
+        if ($mount === '' || $size <= 0 || $used < 0 || $avail < 0 || isset($seen[$mount])) {
+            continue;
+        }
+        $seen[$mount] = true;
+        $names = array_values(array_unique(array_filter(array_map('smart_blk_norm', preg_split('/\s+/', (string) ($f['disks'] ?? '')) ?: []))));
+        $ids = array_values(array_unique(array_filter(array_map(fn($n) => $byDev[$n] ?? null, $names))));
+        // eindeutig einer Platte zugeordnet (auch RAID 1 über mehrere Partitionen derselben Platte)
+        $diskId = count($ids) === 1 && count($names) === 1 ? $ids[0] : null;
+
+        $pct = $used + $avail > 0 ? $used / ($used + $avail) * 100 : 0;
+        $warned = $old[$mount] ?? 0;
+        if ($pct >= $warnPct && !$warned) {
+            smart_event($db, $deviceId, sprintf('Speicher fast voll: %s %d %% (%s frei)', $mount, (int) floor($pct), smart_fmt_free($avail)));
+            $warned = 1;
+        } elseif ($pct < $warnPct - 2) {
+            $warned = 0;        // erst nach etwas Luft wieder scharf, damit es an der Grenze nicht ständig meldet
+        }
+        $up->execute([$deviceId, $mount, mb_substr((string) ($f['src'] ?? ''), 0, 96) ?: null, mb_substr((string) ($f['type'] ?? ''), 0, 16) ?: null,
+                      $size, $used, $avail, $names ? mb_substr(implode(' ', $names), 0, 160) : null, $diskId, $warned]);
+        $day->execute([$deviceId, $mount, $size, $used]);
+    }
+    // nicht mehr eingehängt: entfernen (der Tagesverlauf bleibt bis zum Aufräumen)
+    $gone = array_diff(array_keys($old), array_keys($seen));
+    if ($gone) {
+        $del = $db->prepare('DELETE FROM smart_volumes WHERE device_id = ? AND mount = ?');
+        foreach ($gone as $m) {
+            $del->execute([$deviceId, $m]);
+        }
+    }
+}
+
+// freier Platz lesbar: 950 MB, 12 GB, 1,4 TB
+function smart_fmt_free(int $b): string
+{
+    if ($b >= 1e12) {
+        return rtrim(rtrim(number_format($b / 1e12, 1, ',', ''), '0'), ',') . ' TB';
+    }
+    return $b >= 1e10 ? round($b / 1e9) . ' GB' : ($b >= 1e9 ? number_format($b / 1e9, 1, ',', '') . ' GB' : round($b / 1e6) . ' MB');
 }
 
 // Agent meldet sich nicht mehr: einmal je Gerät ein Ereignis, Platten grau (Aufruf stündlich aus tick.php)

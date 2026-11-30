@@ -60,7 +60,8 @@ A **simple view** with an internet traffic light and big buttons is made for fam
 - **Connection suggestions** from switch port descriptions and the FritzBox host list
 - **Disk health (SMART):** a small agent (`netmon-smart`, sh/busybox) on every machine with disks sends `smartctl` values
   hourly – traffic light per disk, an event as soon as an error counter rises, history and all attributes; sleeping
-  disks are never woken. Understands smartctl JSON and the text output of old NAS firmware; SATA, NVMe, USB enclosures
+  disks are never woken. Understands smartctl JSON and the text output of old NAS firmware; SATA, NVMe, USB enclosures.
+  Also shows how full each filesystem is (also RAID/LVM), growth per week and when it will be full
 - **Analysis package**: one click collects a device's web pages (no passwords) to build a driver for a new model
 - **Remote access:** Tailscale subnet router (`--with-tailscale`) or from the internet with your own domain,
   Strato DynDNS and Let's Encrypt (`--with-internet`); login lock after repeated wrong passwords

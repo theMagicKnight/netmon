@@ -42,6 +42,7 @@ CREATE TABLE devices (
   sw_info       TEXT NULL,                    -- Modell, Firmware, Check (JSON)
   smart_key     CHAR(64) NULL,                -- Schlüssel des Festplatten-Agenten netmon-smart
   smart_push    DATETIME NULL,                -- letzte Meldung des Agenten
+  smart_agent   TINYINT UNSIGNED NULL,        -- Version des Agenten
   INDEX idx_ip (ip),
   INDEX idx_parent (parent_id),
   UNIQUE INDEX idx_smart_key (smart_key),
@@ -241,4 +242,34 @@ CREATE TABLE IF NOT EXISTS smart_readings (
   PRIMARY KEY (disk_id, ts),
   INDEX idx_ts (ts),
   CONSTRAINT fk_sr_disk FOREIGN KEY (disk_id) REFERENCES smart_disks(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Belegung der Dateisysteme (vom Agenten, df); disk_id = liegt eindeutig auf dieser Platte
+CREATE TABLE IF NOT EXISTS smart_volumes (
+  device_id   INT UNSIGNED NOT NULL,
+  mount       VARCHAR(160) NOT NULL,
+  src         VARCHAR(96)  NULL,
+  fstype      VARCHAR(16)  NULL,
+  size        BIGINT UNSIGNED NOT NULL,
+  used        BIGINT UNSIGNED NOT NULL,
+  avail       BIGINT UNSIGNED NOT NULL,
+  disks       VARCHAR(160) NULL,
+  disk_id     INT UNSIGNED NULL,
+  warned      TINYINT(1)   NOT NULL DEFAULT 0,
+  updated     DATETIME     NOT NULL,
+  PRIMARY KEY (device_id, mount),
+  INDEX idx_disk (disk_id),
+  CONSTRAINT fk_sv_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+) ENGINE=InnoDB;
+
+-- Belegung: ein Wert je Dateisystem und Tag (für den Zuwachs)
+CREATE TABLE IF NOT EXISTS smart_volume_days (
+  device_id   INT UNSIGNED NOT NULL,
+  mount       VARCHAR(160) NOT NULL,
+  day         DATE         NOT NULL,
+  size        BIGINT UNSIGNED NOT NULL,
+  used        BIGINT UNSIGNED NOT NULL,
+  PRIMARY KEY (device_id, mount, day),
+  INDEX idx_day (day),
+  CONSTRAINT fk_svd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
 ) ENGINE=InnoDB;

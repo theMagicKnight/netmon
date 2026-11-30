@@ -22,6 +22,7 @@ const NETMON_DEFAULTS = [
     'keep_smart_days'     => 730,   // Verlauf der Festplatten-Werte (SMART)
     'smart_temp_max'      => 55,    // Festplatte: Warnung ab dieser Temperatur (°C)
     'smart_stale_hours'   => 3,     // Festplatte: Warnung, wenn der Agent so lange nichts meldet
+    'vol_warn_pct'        => 90,    // Speicherplatz: Warnung, wenn ein Dateisystem so voll ist (%)
     'led_off'             => '',     // Switch-LEDs aus um HH:MM (leer = nie)
     'led_on'              => '',     // … und wieder an um HH:MM
     'scan_request'        => 0,      // „Jetzt scannen“ aus der Oberfläche
@@ -63,8 +64,23 @@ const NETMON_SQL_V13 = [
         CONSTRAINT fk_sr_disk FOREIGN KEY (disk_id) REFERENCES smart_disks(id) ON DELETE CASCADE) ENGINE=InnoDB',
 ];
 
+// Version 14: Belegung der Dateisysteme (der Agent ab Version 2 meldet zusätzlich df)
+const NETMON_SQL_V14 = [
+    'CREATE TABLE IF NOT EXISTS smart_volumes (
+        device_id INT UNSIGNED NOT NULL, mount VARCHAR(160) NOT NULL, src VARCHAR(96) NULL, fstype VARCHAR(16) NULL,
+        size BIGINT UNSIGNED NOT NULL, used BIGINT UNSIGNED NOT NULL, avail BIGINT UNSIGNED NOT NULL,
+        disks VARCHAR(160) NULL, disk_id INT UNSIGNED NULL, warned TINYINT(1) NOT NULL DEFAULT 0, updated DATETIME NOT NULL,
+        PRIMARY KEY (device_id, mount), INDEX idx_disk (disk_id),
+        CONSTRAINT fk_sv_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE) ENGINE=InnoDB',
+    'CREATE TABLE IF NOT EXISTS smart_volume_days (
+        device_id INT UNSIGNED NOT NULL, mount VARCHAR(160) NOT NULL, day DATE NOT NULL,
+        size BIGINT UNSIGNED NOT NULL, used BIGINT UNSIGNED NOT NULL,
+        PRIMARY KEY (device_id, mount, day), INDEX idx_day (day),
+        CONSTRAINT fk_svd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE) ENGINE=InnoDB',
+];
+
 // Datenbank automatisch auf den aktuellen Stand bringen (neue Spalten), einmal pro Version
-const NETMON_SCHEMA = 13;
+const NETMON_SCHEMA = 14;
 
 function netmon_upgrade(PDO $db): void
 {
@@ -162,6 +178,15 @@ function netmon_upgrade(PDO $db): void
         }
         if (!$db->query("SHOW COLUMNS FROM devices LIKE 'smart_push'")->fetch()) {
             $db->exec('ALTER TABLE devices ADD COLUMN smart_push DATETIME NULL AFTER smart_key');
+        }
+    }
+    // Version 14: Belegung der Dateisysteme, Version des Agenten je Rechner
+    if ($v < 14) {
+        foreach (NETMON_SQL_V14 as $sql) {
+            $db->exec($sql);
+        }
+        if (!$db->query("SHOW COLUMNS FROM devices LIKE 'smart_agent'")->fetch()) {
+            $db->exec('ALTER TABLE devices ADD COLUMN smart_agent TINYINT UNSIGNED NULL AFTER smart_push');
         }
     }
     netmon_set($db, 'schema_version', NETMON_SCHEMA);

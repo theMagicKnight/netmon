@@ -60,6 +60,9 @@ $scansDeleted = $del->rowCount();
 $del = $db->prepare('DELETE FROM smart_readings WHERE ts < NOW() - INTERVAL ? DAY');
 $del->execute([$keepSmart]);
 $smartDeleted = $del->rowCount();
+$db->prepare('DELETE FROM smart_volume_days WHERE day < CURDATE() - INTERVAL ? DAY')->execute([$keepSmart]);
+// Dateisysteme, die seit 30 Tagen nicht mehr gemeldet wurden (ausgehängt, Platte ausgebaut)
+$db->exec('DELETE FROM smart_volumes WHERE updated < NOW() - INTERVAL 30 DAY');
 
 $db->commit();
 

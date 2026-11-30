@@ -2729,8 +2729,40 @@ const fmtBytes = (b) => {
   const tb = b / 1e12;
   return tb >= 1 ? tb.toLocaleString('de-DE', { maximumFractionDigits: tb >= 10 ? 0 : 1 }) + ' TB' : Math.round(b / 1e9) + ' GB';
 };
-const fmtPoh = (h) => (h == null ? '–' : h < 48 ? `${h} h` : h < 8766 ? `${Math.round(h / 24)} Tage`
-  : `${(h / 8766).toLocaleString('de-DE', { maximumFractionDigits: 1 })} Jahre`);
+const fmtPoh = (h) => {
+  if (h == null) return '–';
+  if (h < 48) return `${h} h`;
+  if (h < 8766) return `${Math.round(h / 24)} Tage`;
+  const y = (h / 8766).toLocaleString('de-DE', { maximumFractionDigits: 1 });
+  return `${y} ${y === '1' ? 'Jahr' : 'Jahre'}`;
+};
+// Belegung: Größen dezimal wie auf der Packung (GB/TB), Balken je Dateisystem
+const fmtSize = (b) => (b >= 1e12 ? (b / 1e12).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' TB'
+  : b >= 1e10 ? Math.round(b / 1e9) + ' GB' : b >= 1e9 ? (b / 1e9).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' GB'
+  : Math.round(b / 1e6) + ' MB');
+const volCls = (v) => (v.pct >= Math.max(98, diskData.volWarn) ? 'bad' : v.pct >= diskData.volWarn ? 'warn' : '');
+function volTrend(v, long = false) {
+  if (v.perDay == null) return long ? 'Zuwachs: nach einer Woche Messung' : '';
+  if (v.perDay <= 0 || v.perDay * 7 < 1e8) return long ? 'kaum Zuwachs in den letzten 30 Tagen' : '';
+  const grow = `+${fmtSize(v.perDay * 7)}/Woche`;
+  const d = v.fullDays;
+  const full = d == null ? '' : d < 60 ? `voll in ca. ${d} Tagen` : d < 730 ? `voll in ca. ${Math.round(d / 30)} Monaten` : '';
+  if (!long) return d != null && d < 180 ? full : '';
+  return [grow, full].filter(Boolean).join(' · ');
+}
+function volRow(v, long = false) {
+  const pct = Math.min(100, Math.max(0, v.pct));
+  const cls = volCls(v);
+  const trend = volTrend(v, long);
+  const on = v.disks && !v.diskId ? 'auf ' + v.disks.split(' ').join(', ') : '';
+  const where = long ? [v.src, v.type, on].filter(Boolean).join(' · ') : on;
+  return `<div class="vol ${cls}" title="${esc(`${v.mount}: ${fmtSize(v.used)} von ${fmtSize(v.used + v.avail)} belegt${v.src ? ' · ' + v.src : ''}`)}">
+    <div class="vol-head"><span class="vol-mount mono">${esc(v.mount)}</span>
+      <span class="vol-pct">${Math.round(pct)} %</span></div>
+    <div class="vol-bar"><span style="width:${pct.toFixed(1)}%"></span></div>
+    <div class="vol-sub">${esc(fmtSize(v.avail))} frei von ${esc(fmtSize(v.used + v.avail))}${trend ? ` · <span class="vol-trend">${esc(trend)}</span>` : ''}${where ? (long ? `<br>${esc(where)}` : ` · ${esc(where)}`) : ''}</div>
+  </div>`;
+}
 const isNvme = (d) => d.protocol === 'NVMe' || d.v.usedPct != null || d.v.mediaErr != null;
 
 // Kennzahlen einer Platte: [Schlüssel, Bezeichnung, Wert, Ampel-Klasse]
@@ -2809,6 +2841,7 @@ function renderDisks() {
         <div class="disk-temp${hot ? ' hot' : ''}">${d.v.temp != null ? `${d.v.temp} °C` : ''}${diskSpark(d.spark, diskData.tempMax)}</div></div>
       <div class="disk-info ${lamp}">${esc(info)}</div>
       ${kv ? `<div class="disk-vals">${kv}</div>` : ''}
+      ${d.volumes.length ? `<div class="disk-vols">${d.volumes.map((v) => volRow(v)).join('')}</div>` : ''}
       <div class="disk-foot">${esc(foot)}</div>
     </div></div>`;
   }).join('') || `<div class="col-12"><div class="panel"><div class="panel-body">
@@ -2822,16 +2855,37 @@ function renderDisks() {
   const staleH = diskData.staleHours;
   $('#diskAgents').innerHTML = diskData.agents.map((a) => {
     const fresh = a.lastPush && (Date.now() - new Date(a.lastPush.replace(' ', 'T'))) < staleH * 3600e3;
-    return `<div class="item">
+    const old = a.lastPush && (a.agentVer ?? 1) < diskData.agentLatest;
+    const upd = `sudo curl -fsSL ${diskData.agentUrl} -o /usr/local/bin/netmon-smart && sudo netmon-smart`;
+    return `<div class="item agent-item">
       <span class="dot ${a.lastPush ? (fresh ? 'on' : 'off') : 'virt'}"></span>
       <div class="main"><div class="text-truncate">${esc(a.label)}</div>
-        <div class="meta">${esc(a.ip || '')} · ${a.disks} Platte${a.disks === 1 ? '' : 'n'} · ${a.lastPush ? 'zuletzt gemeldet ' + esc(fmtTime(a.lastPush)) : 'hat sich noch nicht gemeldet'}</div></div>
-      ${IS_ADMIN ? `<button class="btn btn-ghost btn-sm" type="button" data-agent="${a.id}">Bearbeiten</button>` : ''}</div>`;
+        <div class="meta">${esc(a.ip || '')} · ${a.disks} Platte${a.disks === 1 ? '' : 'n'} · ${a.lastPush ? 'zuletzt gemeldet ' + esc(fmtTime(a.lastPush)) : 'hat sich noch nicht gemeldet'}</div>
+        ${a.volumes.length ? `<div class="agent-vols">${a.volumes.map((v) => volRow(v)).join('')}</div>` : ''}
+        ${old && IS_ADMIN ? `<div class="agent-update">Agent veraltet (Version ${a.agentVer ?? 1}, aktuell ${diskData.agentLatest}) – für die Belegung einmal auf dem Rechner aktualisieren
+          (Schlüssel bleibt; als root ohne <code>sudo</code>):
+          <div class="cmd-row"><code class="cmd">${esc(upd)}</code><button class="btn btn-ghost btn-sm" type="button" data-copytext="${esc(upd)}">Kopieren</button></div></div>` : ''}</div>
+      ${IS_ADMIN ? `<button class="btn btn-ghost btn-sm align-self-start" type="button" data-agent="${a.id}">Bearbeiten</button>` : ''}</div>`;
   }).join('') || `<div class="text-body-secondary small">Noch kein Agent eingerichtet.</div>`;
   $('#diskAgentPanel').classList.toggle('d-none', !diskData.agents.length && !IS_ADMIN);
 }
 
 $('#diskRetired')?.addEventListener('change', renderDisks);
+$('#diskAgents')?.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-copytext]');
+  if (!b) return;
+  const code = b.parentElement.querySelector('code');
+  try {
+    await navigator.clipboard.writeText(b.dataset.copytext);
+  } catch (err) {   // ohne HTTPS gibt es keine Zwischenablage-API: Text markieren
+    const range = document.createRange();
+    range.selectNodeContents(code);
+    getSelection().removeAllRanges();
+    getSelection().addRange(range);
+    try { document.execCommand('copy'); } catch (e2) { return notify('Bitte von Hand kopieren (Text ist markiert)', false); }
+  }
+  notify('Kopiert');
+});
 $('#diskCards')?.addEventListener('click', (e) => {
   const c = e.target.closest('[data-disk]');
   if (c) openDisk(Number(c.dataset.disk));
@@ -2882,6 +2936,8 @@ function openDisk(id) {
     tiles.push(tile(labels[k], val == null ? '–' : esc(val), hints[k], cls === 'ok' ? '' : cls));
   }
   $('#diskStats').innerHTML = tiles.join('');
+  $('#diskVolBox').classList.toggle('d-none', !d.volumes.length);
+  $('#diskVols').innerHTML = d.volumes.map((v) => volRow(v, true)).join('');
 
   const fact = (k, v) => (v ? `<dt>${k}</dt><dd>${v}</dd>` : '');
   $('#diskFacts').innerHTML = fact('Modell', esc(d.model)) + fact('Familie', esc(d.family)) + fact('Seriennr.', `<span class="mono">${esc(d.serial)}</span>`)

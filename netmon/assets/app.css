@@ -716,6 +716,28 @@ body:not(.no-anim) .lamp.bad:not(.sm) { animation: lamp-pulse 1.6s ease-in-out i
 .disk-vals .kv.warn b { color: var(--nm-warn); }
 .disk-vals .kv.bad { background: color-mix(in srgb, var(--nm-offline) 18%, transparent); }
 .disk-vals .kv.bad b { color: var(--nm-offline); }
+.disk-vols, .agent-vols { display: flex; flex-direction: column; gap: .45rem; }
+.agent-vols { margin-top: .5rem; max-width: 34rem; }
+.vol-head { display: flex; justify-content: space-between; gap: .5rem; font-size: .78rem; }
+.vol-mount { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--bs-body-color); }
+.vol-pct { font-weight: 600; font-variant-numeric: tabular-nums; }
+.vol-bar { height: 6px; border-radius: 3px; background: var(--bs-tertiary-bg); overflow: hidden; margin: .2rem 0 .15rem; }
+.vol-bar span { display: block; height: 100%; border-radius: 3px; background: var(--nm-online); transition: width .4s ease; }
+.vol.warn .vol-bar span { background: var(--nm-warn); }
+.vol.warn .vol-pct { color: var(--nm-warn); }
+.vol.bad .vol-bar span { background: var(--nm-offline); }
+.vol.bad .vol-pct { color: var(--nm-offline); }
+.vol-sub { font-size: .72rem; color: var(--bs-secondary-color); }
+.vol.warn .vol-trend, .vol.bad .vol-trend { color: var(--bs-body-color); font-weight: 500; }
+#diskVols .vol + .vol { margin-top: .6rem; }
+#diskVols .vol-head { font-size: .85rem; }
+#diskVols .vol-bar { height: 8px; }
+.agent-item { align-items: flex-start !important; }
+.agent-item > .dot { margin-top: .45rem; }
+.agent-update { margin-top: .5rem; font-size: .75rem; color: var(--nm-warn); }
+.agent-update .cmd-row { display: flex; align-items: center; gap: .5rem; margin-top: .3rem; }
+.agent-update .cmd { flex: 1; font-size: .72rem; background: var(--bs-tertiary-bg); border-radius: .4rem; padding: .3rem .5rem;
+  color: var(--bs-body-color); word-break: break-all; user-select: all; }
 .disk-foot { font-size: .72rem; color: var(--nm-muted); margin-top: auto; }
 
 .disk-verdict { border-radius: .7rem; padding: .7rem .9rem; font-size: .9rem; background: var(--bs-tertiary-bg); border-left: 4px solid var(--nm-zone); }
