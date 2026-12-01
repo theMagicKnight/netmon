@@ -43,6 +43,12 @@ CREATE TABLE devices (
   smart_key     CHAR(64) NULL,                -- Schlüssel des Festplatten-Agenten netmon-smart
   smart_push    DATETIME NULL,                -- letzte Meldung des Agenten
   smart_agent   TINYINT UNSIGNED NULL,        -- Version des Agenten
+  smart_ssh_user    VARCHAR(64)  NULL,        -- Platten per SSH abfragen (NAS): Benutzer, Passwort, Port
+  smart_ssh_pass    VARCHAR(128) NULL,
+  smart_ssh_port    SMALLINT UNSIGNED NULL,
+  smart_ssh_hostkey VARCHAR(100) NULL,        -- Fingerabdruck des SSH-Schlüssels (SHA256:…)
+  smart_ssh_try     DATETIME NULL,            -- letzte Abfrage
+  smart_ssh_err     VARCHAR(255) NULL,        -- Fehler der letzten Abfrage
   INDEX idx_ip (ip),
   INDEX idx_parent (parent_id),
   UNIQUE INDEX idx_smart_key (smart_key),
@@ -209,6 +215,7 @@ CREATE TABLE IF NOT EXISTS smart_disks (
   firmware    VARCHAR(32)  NULL,
   capacity    BIGINT UNSIGNED NULL,
   protocol    VARCHAR(8)   NULL,
+  rotation    SMALLINT UNSIGNED NULL,
   dev         VARCHAR(64)  NULL,
   name        VARCHAR(64)  NULL,
   retired     TINYINT(1)   NOT NULL DEFAULT 0,
@@ -269,6 +276,7 @@ CREATE TABLE IF NOT EXISTS smart_volume_days (
   day         DATE         NOT NULL,
   size        BIGINT UNSIGNED NOT NULL,
   used        BIGINT UNSIGNED NOT NULL,
+  avail       BIGINT UNSIGNED NULL,
   PRIMARY KEY (device_id, mount, day),
   INDEX idx_day (day),
   CONSTRAINT fk_svd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE

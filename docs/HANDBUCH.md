@@ -1,6 +1,6 @@
 # netmon – Handbuch
 
-Stand: Version 1.21 · November 2026
+Stand: Version 1.22 · Dezember 2026
 
 netmon zeigt dir dein Heimnetz auf einen Blick: welche Geräte da sind, wo sie hängen, wie schnell die Leitungen
 laufen, was der Internetanschluss leistet – und lässt dich Switches, Router und Access Points direkt abfragen und
@@ -220,7 +220,7 @@ Klick auf ein Gerät öffnet den Dialog:
   `librespeed-cli --list`, z. B. 50 = Frankfurt (Clouvider); 0 = automatisch.
 - **Ereignisse:** neu, offline, wieder online, IP-Wechsel, Port-Änderungen (Link da/weg, Tempo, gesperrt/freigegeben),
   DSL-Neusynchronisation, Festplatten (Fehlerzähler steigt, zu warm, Speicher fast voll, Agent stumm).
-- **Platten:** Festplatten aller Rechner mit Agent, Ampel je Platte – siehe [Kapitel 8](#8-festplatten-überwachen-smart).
+- **Platten:** Festplatten aller Rechner (per Agent oder SSH), nach Gerät oder als Liste, mit Ampel und Belegung – siehe [Kapitel 8](#8-festplatten-überwachen-smart).
 - **Geräte:** Tabelle aller Geräte, filterbar.
 
 | Internet & DSL (FRITZ!Box) | Speedtest |
@@ -434,38 +434,42 @@ in ihrem Heimnetz). Geht nur über die FritzBox selbst, nicht über einen Repeat
 
 Festplatten kündigen ihren Ausfall meist Wochen vorher an: Erst tauchen einzelne Sektoren auf, die sich nicht mehr
 lesen lassen, dann ersetzt die Platte sie durch Reserve-Sektoren. Diese Zähler stehen in den SMART-Werten der Platte.
-netmon sammelt sie im Reiter **Platten** und meldet sich, sobald einer davon steigt.
+netmon sammelt sie im Reiter **Platten**, zeigt, wie voll die Platten sind, und meldet sich, sobald etwas steigt.
 
 ### 8.1 So funktioniert es
 
-- Auf jedem Rechner mit Platten (Linux-Server, Raspberry Pi, NAS mit SSH) läuft ein kleiner **Agent**, `netmon-smart`.
-  Er liest stündlich alle Platten mit `smartctl` aus und schickt die Werte an netmon (`smart_push.php`).
-- Jeder Rechner hat einen **eigenen Schlüssel**. netmon braucht keinen SSH-Zugang und kein Passwort für den Rechner.
-  Gespeichert wird nur eine Prüfsumme des Schlüssels.
-- **Schlafende Platten werden nicht geweckt.** Der Agent fragt mit `smartctl -n standby`. Eine Platte im Ruhezustand
+netmon kommt auf zwei Wegen an die Platten. Beide nutzen dasselbe Skript (`agent/netmon-smart.sh`) und liefern dieselben
+Werte – du wählst je Rechner beim Hinzufügen:
+
+| | **Agent** (der Rechner meldet) | **SSH-Abfrage** (netmon fragt) |
+|---|---|---|
+| Für | Linux-Server, Raspberry Pi, PC mit Linux | NAS und Geräte mit eigener Firmware: WD My Cloud, Synology … |
+| Auf dem Gerät | Skript unter `/usr/local/bin`, stündlicher Cron | nichts – das Skript wird mitgeschickt, einmal ausgeführt und gelöscht |
+| netmon braucht | nichts; der Rechner meldet mit eigenem Schlüssel (gespeichert nur als Prüfsumme) | SSH-Benutzer mit root-Rechten und Passwort |
+| Übersteht Neustart/Reset/Firmware-Update | solange Cron und Skript bleiben | ja, solange SSH eingeschaltet ist |
+
+Für beide gilt:
+
+- **Schlafende Platten werden nicht geweckt.** Gefragt wird mit `smartctl -n standby`. Eine Platte im Ruhezustand
   steht dann als „schläft“ in der Liste und behält ihre letzten Werte.
-- Der Agent ist ein Shell-Skript für `sh`, `bash` und `busybox`. Er versteht die JSON-Ausgabe neuer `smartctl`-Versionen
-  (ab 7.0) und die Textausgabe älterer Versionen, wie sie auf NAS-Firmware üblich sind. SATA, NVMe, SAS und die meisten
-  USB-Gehäuse werden erkannt.
-- Ab Agent-Version 2 meldet er auch die **Belegung** der Dateisysteme (`df`), siehe [8.5](#85-belegung).
+- Das Skript läuft mit `sh`, `bash` und `busybox`. Es versteht die JSON-Ausgabe neuer `smartctl`-Versionen (ab 7.0) und
+  die Textausgabe älterer Versionen, wie sie auf NAS-Firmware üblich sind. SATA, NVMe, SAS und die meisten USB-Gehäuse
+  werden erkannt.
+- Es meldet auch die **Belegung** der Dateisysteme (`df`), siehe [8.6](#86-belegung).
 - Platten werden an **Modell + Seriennummer** erkannt. Baust du eine Platte in einen anderen Rechner um, behält sie
   ihren Verlauf.
 
-### 8.2 Agent einrichten
+### 8.2 Agent einrichten (Linux, Raspberry Pi)
 
-1. Im Reiter **Platten** auf **+ Agent einrichten** klicken (nur Admin).
-2. Den Rechner wählen, in dem die Platten stecken, und **Schlüssel erzeugen**.
-3. Den angezeigten Befehl auf diesem Rechner einfügen (es gibt ihn mit `curl` und mit `wget`). Er lädt den Agenten von
+1. Im Reiter **Platten** auf **+ Rechner hinzufügen** klicken (nur Admin).
+2. Den Rechner wählen, **Agent auf dem Rechner** lassen und **Schlüssel erzeugen**.
+3. Den angezeigten Befehl auf diesem Rechner einfügen (es gibt ihn mit `curl` und mit `wget`). Er lädt das Skript von
    netmon herunter, installiert bei Bedarf `smartmontools`, legt `/etc/netmon-smart.conf` und
    `/etc/cron.d/netmon-smart` an und meldet sofort zum ersten Mal.
 
 Der Schlüssel wird nur in diesem Moment angezeigt. Neu erzeugen ersetzt ihn; der alte gilt dann nicht mehr.
 
-**WD My Cloud (z. B. PR2100) und andere NAS:** per SSH als `root` anmelden und den Befehl **ohne `sudo`** einfügen.
-Manche WD-Firmware vergisst `/etc/cron.d` bei einem Neustart. Das siehst du an der grauen Ampel – dann den Befehl einfach
-noch einmal ausführen.
-
-Befehle für den Agenten auf dem Rechner:
+Befehle auf dem Rechner:
 
 | Befehl | Wirkung |
 |---|---|
@@ -480,59 +484,101 @@ Findet `smartctl --scan-open` eine Platte nicht (manche USB-Gehäuse), trägst d
 DEVICES="/dev/sda -d sat;/dev/sdb -d sat"
 ```
 
-### 8.3 Ampel und Ereignisse
+**Agent aktualisieren:** Ist auf einem Rechner eine ältere Version installiert, zeigt der Reiter Platten beim Rechner
+einen Befehl. Er ersetzt nur das Skript; Konfiguration und Schlüssel bleiben:
+
+```
+sudo curl -fsSL http://192.168.5.20/netmon/agent/netmon-smart.sh -o /usr/local/bin/netmon-smart && sudo netmon-smart
+```
+
+### 8.3 SSH-Abfrage einrichten (NAS)
+
+Auf Geräten mit eigener Firmware hält ein Cron oft nicht: Die WD My Cloud etwa liest `/etc/cron.d` gar nicht und
+schreibt ihre Crontab jede Nacht neu. Deshalb fragt netmon solche Geräte selbst ab.
+
+1. **SSH auf dem Gerät einschalten.** WD My Cloud: Dashboard → Einstellungen → Netzwerk → SSH, Passwort festlegen.
+   Der Benutzer heißt dort `sshd` und hat root-Rechte. Bei anderen NAS einen Benutzer mit root-Rechten nehmen –
+   `smartctl` braucht sie.
+2. Im Reiter **Platten** auf **+ Rechner hinzufügen**, das Gerät wählen und **Abfrage per SSH** anklicken.
+3. Benutzer, Passwort und – falls nicht 22 – den Port eintragen, dann **Verbinden und testen**. netmon meldet sich sofort
+   an und zeigt, welche Platten und Dateisysteme es gefunden hat, oder warum es nicht geklappt hat.
+
+Danach fragt netmon das Gerät **stündlich** ab (`collector/smart_ssh.php`, angestoßen von `tick.php`). Mit
+**Jetzt abfragen** beim Gerät geht es sofort.
+
+- **Was auf dem Gerät passiert:** netmon schreibt das Skript nach `/tmp`, führt es einmal mit `--stdout` aus, löscht es
+  wieder und liest das Ergebnis. Es bleibt nichts zurück, es wird nichts installiert.
+- **Passwort:** wird in der netmon-Datenbank gespeichert, wie die Passwörter der Switches. Sichtbar ist es nirgends, ändern
+  kann es nur ein Admin.
+- **SSH-Schlüssel des Geräts:** netmon merkt sich beim ersten Verbinden dessen Fingerabdruck (steht im Dialog). Ändert er
+  sich später – etwa nach einem Reset der NAS –, fragt netmon nicht mehr ab und zeigt das an. Stimmt die Änderung,
+  übernimmt **Jetzt abfragen** bzw. **Speichern und testen** den neuen Schlüssel.
+- Klappt eine Abfrage nicht, steht der Grund in Rot beim Gerät (z. B. „Keine Verbindung – ist SSH eingeschaltet?“
+  oder „Anmeldung abgelehnt“); nach 3 Stunden ohne Werte werden die Platten grau.
+- SSH ab- und den Agenten einschalten (oder umgekehrt) geht im selben Dialog: Ein Gerät meldet immer nur auf einem Weg.
+
+Protokoll der stündlichen Abfragen: `/var/log/netmon-smart_ssh.log`.
+
+### 8.4 Ampel und Ereignisse
 
 | Farbe | Bedeutung |
 |---|---|
 | grün | alles in Ordnung |
 | gelb | ersetzte Sektoren, neue Übertragungsfehler (CRC – meist Kabel oder USB-Adapter) oder zu warm |
 | rot | wartende oder unlesbare Sektoren, Selbsttest FAILED – **Daten sichern, Platte tauschen** |
-| grau | der Agent meldet sich nicht mehr (Standard: seit 3 Stunden) |
+| grau | keine aktuellen Werte: Agent meldet sich nicht oder SSH-Abfrage klappt nicht (Standard: seit 3 Stunden) |
 
 Übertragungsfehler zählen nie zurück. netmon warnt deshalb nur, wenn seit der ersten Meldung neue dazugekommen sind.
 
 Unter **Ereignisse** erscheint ein Eintrag **„Platte“**, sobald ein Fehlerzähler steigt (z. B.
-„wartende Sektoren 0→5“), bei FAILED, wenn eine Platte zu warm wird, wenn eine neue Platte auftaucht und wenn ein Agent
-sich nicht mehr meldet. Mit dem Filter „Platten“ siehst du nur diese Einträge.
+„wartende Sektoren 0→5“), bei FAILED, wenn eine Platte zu warm wird, ein Dateisystem fast voll ist, eine neue Platte
+auftaucht und wenn ein Gerät keine Werte mehr liefert. Mit dem Filter „Platten“ siehst du nur diese Einträge.
 
-### 8.4 Platten-Dialog
+### 8.5 Der Reiter Platten
 
-Ein Klick auf eine Platte zeigt:
+Oben wählst du die Ansicht:
 
-- den **Verlauf** der Fehlerzähler und der Temperatur,
+- **Nach Gerät** – je Rechner eine Zeile, die du auf- und zuklappst (der Browser merkt sich das). Die Zeile zeigt eine
+  Sammel-Ampel (die schlechteste Platte zählt), Adresse, Weg (Agent oder SSH), wann zuletzt gemeldet bzw. abgefragt
+  wurde, Problemfälle und die vollsten Dateisysteme. Aufgeklappt stehen darunter die Platten des Rechners; Admins
+  finden dort **Bearbeiten** und bei SSH **Jetzt abfragen**. Geräte mit Problemen stehen oben.
+- **Alle Platten** – alle Karten nebeneinander, mit Filter **HDD / SSD / NVMe** und Sortierung nach Zustand,
+  Temperatur, Belegung oder Name. Ob HDD oder SSD, erkennt netmon an der Drehzahl, die SMART meldet.
+
+**Ausgemusterte** blendet ausgebaute Platten wieder ein.
+
+Ein Klick auf eine Platte öffnet ihren Dialog:
+
+- den **Verlauf** der Fehlerzähler und der Temperatur und das **Belegungs-Diagramm** (siehe [8.6](#86-belegung)),
 - die komplette **Attributtabelle**, wie `smartctl` sie liefert,
 - einen **eigenen Namen** (z. B. „Backup links“), damit du Platten im selben Gerät auseinanderhältst,
 - den Schalter **Ausgemustert** für ausgebaute Platten: ausgeblendet, keine Warnungen mehr, der Verlauf bleibt.
-  Meldet der Agent sie wieder, bleibt sie ausgemustert, bis du den Schalter zurücknimmst.
-  „Ausgemusterte zeigen“ über der Liste blendet sie wieder ein.
+  Meldet das Gerät sie wieder, bleibt sie ausgemustert, bis du den Schalter zurücknimmst.
 
-### 8.5 Belegung
+### 8.6 Belegung
 
-Der Agent meldet ab Version 2 auch, wie voll jedes Dateisystem ist. Er liest dafür `df` und findet über `/sys` heraus,
-auf welchen Platten ein Dateisystem liegt – auch durch RAID (`/dev/md…`) und LVM hindurch. `df` liest nur
-Verwaltungsdaten aus dem Speicher und weckt keine schlafenden Platten.
+Das Skript meldet auch, wie voll jedes Dateisystem ist. Es liest dafür `df` und findet über `/sys` heraus, auf welchen
+Platten ein Dateisystem liegt – auch durch RAID (`/dev/md…`) und LVM hindurch. `df` liest nur Verwaltungsdaten aus dem
+Speicher und weckt keine schlafenden Platten.
 
-- **Auf der Platte:** Liegt ein Dateisystem auf genau einer Platte, steht unter ihr ein Balken mit Prozent und freiem
-  Platz, z. B. `/` oder `/mnt/backup`.
-- **Beim Agenten:** Dateisysteme über mehrere Platten (z. B. das RAID im NAS) oder auf Platten ohne SMART stehen unter
-  **Agenten** beim Rechner, mit dem Hinweis, auf welchen Platten sie liegen.
+- **Auf der Platte:** Unter jeder Platte steht ein Balken je Dateisystem mit Prozent und freiem Platz. Ein RAID steht bei
+  **jeder beteiligten Platte**, mit dem Zusatz „Verbund (RAID) auf sda, sdb“ – bei RAID 1 liegen die Daten ja auf beiden.
+- **Beim Gerät:** Dateisysteme auf Platten ohne SMART-Werte (z. B. am USB-Adapter, der SMART nicht durchreicht) stehen
+  beim Gerät. Ein Klick darauf öffnet ihr Diagramm.
 - **Farben:** grün, gelb ab der Grenze „Speicher fast voll ab“ (Standard 90 %), rot ab 98 %.
-- **Zuwachs:** netmon merkt sich je Dateisystem einen Wert pro Tag. Nach einer Woche steht im Platten-Dialog unter
-  „Belegung“ der Zuwachs der letzten 30 Tage und, wenn es eng wird, wann das Dateisystem voll ist
-  (z. B. „+63 GB/Woche · voll in ca. 19 Tagen“). Auf der Karte erscheint die Prognose, sobald es weniger als 6 Monate sind.
+- **Diagramm:** belegter Platz als Fläche, die Gesamtgröße als Linie, die Grenze „fast voll“ gestrichelt. Wächst das
+  Dateisystem, zeigt eine rote gestrichelte Linie die **Prognose** bis „voll“. Zeitraum wie bei den anderen Kurven:
+  7 Tage, 30 Tage, 1 Jahr, alles. netmon speichert einen Wert je Dateisystem und Tag.
+- **Zuwachs:** Nach einer Woche steht unter dem Balken der Zuwachs der letzten 30 Tage und, wenn es eng wird, wann das
+  Dateisystem voll ist (z. B. „+63 GB/Woche · voll in ca. 19 Tagen“). Auf der Karte erscheint die Prognose, sobald es
+  weniger als 6 Monate sind.
 - **Ereignis „Speicher fast voll“**, sobald ein Dateisystem die Grenze überschreitet. Erneut erst, wenn es zwischendurch
   wieder 2 Prozentpunkte darunter war.
 
-Nicht angezeigt werden kleine Dateisysteme unter 256 MB, `/boot`, Snap- und Docker-Einhängungen sowie `tmpfs`.
+Nicht angezeigt werden kleine Dateisysteme unter 1 GB (Boot- und Systempartitionen wie `/mnt/HD_a4` der WD), `/boot`,
+Snap- und Docker-Einhängungen sowie `tmpfs`.
 
-**Agent aktualisieren:** Läuft auf einem Rechner noch Version 1, zeigt der Reiter Platten beim Agenten einen Befehl.
-Er ersetzt nur das Skript; Konfiguration und Schlüssel bleiben. Auf dem Rechner einfügen (als root ohne `sudo`):
-
-```
-sudo curl -fsSL http://192.168.5.20/netmon/agent/netmon-smart.sh -o /usr/local/bin/netmon-smart && sudo netmon-smart
-```
-
-Die Einstellungen dazu (Temperaturgrenze, Speicher fast voll, wann ein Agent als stumm gilt, wie lange der Verlauf
+Die Einstellungen dazu (Temperaturgrenze, Speicher fast voll, wann ein Gerät als stumm gilt, wie lange der Verlauf
 bleibt) stehen im [Kapitel 11](#11-einstellungen).
 
 ---
@@ -723,9 +769,11 @@ cron (jede Minute) → collector/tick.php
    ├─ speedtest.php   LibreSpeed / Ookla → speedtests
    ├─ leds.php        nach Zeitplan
    ├─ smart_lib.php   Festplatten-Agenten, die sich nicht mehr melden → grau + Ereignis
+   ├─ smart_ssh.php   alle 5 Min. nachsehen: NAS per SSH abfragen (je Gerät stündlich)
    └─ cleanup.php     nachts 3:30
 Browser → index.php / schnell.php → api.php (JSON, Anmeldung + CSRF)
 netmon-smart (Cron auf dem Rechner mit den Platten) → smart_push.php (Schlüssel) → smart_disks, smart_readings, device_events
+tick.php → collector/smart_ssh.php → SSH zum NAS, netmon-smart --stdout → dieselbe Auswertung
 ```
 
 Damit sich Cron und Live-Ansicht nicht gegenseitig abmelden, meldet sich netmon je Gerät immer nur einmal
@@ -740,7 +788,8 @@ netmon/                    → /var/www/html/netmon
   login.php, logout.php
   api.php                  JSON-Schnittstelle
   smart_push.php           nimmt die Meldungen des Festplatten-Agenten an
-  agent/netmon-smart.sh    Festplatten-Agent (wird vom Rechner mit den Platten heruntergeladen)
+  agent/netmon-smart.sh    Festplatten-Skript (Agent zum Herunterladen; bei SSH schickt netmon es mit)
+  collector/vendor/        phpseclib (SSH in PHP, MIT-Lizenz) – nur für die SSH-Abfrage der Platten
   db.php                   Anmeldung, Sitzung, Einstellungen
   config.php               Datenbank-Zugang (nie im Paket)
   assets/                  app.js, app.css, Bootstrap, D3, Chart.js, Schriften (alles lokal, kein CDN)
@@ -752,11 +801,11 @@ install.sh                 Installation/Update
 docs/                      Handbuch, Bilder
 ```
 
-### 14.3 Datenbank (Version 14)
+### 14.3 Datenbank (Version 15)
 
 | Tabelle | Inhalt |
 |---|---|
-| `devices` | alle Geräte (MAC, IP, Name, Typ, Raum, Hängt an, Port, Treiber, Zugang, Schlüssel des Festplatten-Agenten) |
+| `devices` | alle Geräte (MAC, IP, Name, Typ, Raum, Hängt an, Port, Treiber, Zugang, Festplatten: Agent-Schlüssel bzw. SSH-Zugang) |
 | `device_events` | Ereignisse |
 | `scans` | Scan-Protokoll |
 | `speedtests`, `speedtests_daily` | Speedtest roh und Tageswerte |

@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.22.0 – 2026-12-01
+
+- **Platten per SSH abfragen (für NAS):** Neben dem Agenten gibt es jetzt einen zweiten Weg. netmon meldet sich stündlich
+  per SSH am Gerät an, schickt das Skript mit, führt es einmal aus (`netmon-smart --stdout`) und löscht es wieder –
+  auf dem Gerät wird nichts installiert, kein Cron. Übersteht Neustarts, Resets und Firmware-Updates. Gedacht für
+  WD My Cloud (deren Cron `/etc/cron.d` nicht liest und die Crontab nachts neu schreibt), Synology & Co.
+  Einrichten: Platten → „+ Rechner hinzufügen“ → „Abfrage per SSH“ → Benutzer/Passwort → „Verbinden und testen“.
+  Der SSH-Schlüssel des Geräts wird beim ersten Verbinden gemerkt; ändert er sich (z. B. nach einem Reset), fragt
+  netmon erst nach Bestätigung weiter. Dafür liegt phpseclib 3 (MIT) unter `collector/vendor/` – keine Pakete nötig.
+- **Reiter Platten neu:** Ansicht **Nach Gerät** (je Rechner zuklappbar, Sammel-Ampel, vollste Dateisysteme, „Jetzt
+  abfragen“, „Bearbeiten“) oder **Alle Platten** (Filter HDD/SSD/NVMe, sortieren nach Zustand, Temperatur, Belegung, Name).
+  Der Bereich „Agenten“ unten entfällt.
+- **Belegungs-Diagramm** im Platten-Dialog: belegt als Fläche, Gesamtgröße, Grenze „fast voll“ und Prognose bis voll;
+  Dateisysteme ohne eigene Platte öffnen per Klick ein eigenes Diagramm.
+- RAID und andere Verbünde stehen jetzt **bei jeder beteiligten Platte** („Verbund (RAID) auf sda, sdb“) statt nur beim Agenten.
+- Kleine System- und Boot-Partitionen unter **1 GB** werden nicht mehr angezeigt (vorher 256 MB) – z. B. `/mnt/HD_a4` der WD.
+- **Browser-Cache:** `app.js` und `app.css` werden mit Zeitstempel geladen; nach einem Update holt sich jeder Browser die
+  neuen Dateien, auch hinter einem Proxy.
+- Lässt sich der Reiter Platten nicht laden, steht dort jetzt eine Fehlermeldung statt einer leeren Seite.
+- Agent Version 3 (`--stdout`, 1-GB-Grenze). Datenbank Version 15 (SSH-Zugang je Gerät, Plattenart, freier Platz je Tag),
+  wird automatisch ergänzt.
+
 ## 1.21.0 – 2026-11-30
 
 - **Belegung der Platten:** Der Agent `netmon-smart` (jetzt Version 2) meldet zusätzlich, wie voll jedes Dateisystem ist

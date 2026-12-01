@@ -61,7 +61,8 @@ A **simple view** with an internet traffic light and big buttons is made for fam
 - **Disk health (SMART):** a small agent (`netmon-smart`, sh/busybox) on every machine with disks sends `smartctl` values
   hourly – traffic light per disk, an event as soon as an error counter rises, history and all attributes; sleeping
   disks are never woken. Understands smartctl JSON and the text output of old NAS firmware; SATA, NVMe, USB enclosures.
-  Also shows how full each filesystem is (also RAID/LVM), growth per week and when it will be full
+  Also shows how full each filesystem is (also RAID/LVM), growth per week and when it will be full, with a chart.
+  NAS without a usable cron (WD My Cloud, Synology …) are polled by netmon over SSH instead – nothing is installed there
 - **Analysis package**: one click collects a device's web pages (no passwords) to build a driver for a new model
 - **Remote access:** Tailscale subnet router (`--with-tailscale`) or from the internet with your own domain,
   Strato DynDNS and Let's Encrypt (`--with-internet`); login lock after repeated wrong passwords
@@ -102,6 +103,7 @@ netmon/            web app – everything in one folder (incl. config.php)
   collector/drivers/  one file per device family, each names its sources in the header
   agent/           netmon-smart.sh – disk agent, downloaded by the machines that report their disks
   smart_push.php   receives the agent's reports (authenticated by a per-machine key)
+  collector/smart_ssh.php  polls NAS over SSH (sends the same script, runs it with --stdout)
 sql/               schema and migrations
 docs/              handbook (German) and screenshots
 install.sh         installer / updater
@@ -124,7 +126,8 @@ file contains no login data.
 - AVM [TR-064](https://avm.de/service/schnittstellen/) documentation
 - [dsl-monitoring](https://github.com/aaronk6/dsl-monitoring) by aaronk6 – how to decrypt the Speedport `Status.json`
 - [speedport-api](https://github.com/Andre0512/speedport-api) by Andre0512 (MIT) – reference for Speedport login and switching
-- Bundled: Bootstrap 5.3 (MIT), D3 (ISC), Chart.js (MIT), DM Sans / DM Serif Display (SIL OFL 1.1)
+- Bundled: Bootstrap 5.3 (MIT), D3 (ISC), Chart.js (MIT), DM Sans / DM Serif Display (SIL OFL 1.1),
+  [phpseclib](https://github.com/phpseclib/phpseclib) 3 and paragonie/constant_time_encoding (both MIT, in `netmon/collector/vendor/`)
 
 No code was copied from the referenced projects; the drivers are written from scratch in PHP.
 
