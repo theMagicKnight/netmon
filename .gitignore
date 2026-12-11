@@ -4,3 +4,6 @@ netmon/config.php
 *.sql.bak
 netmon-analyse-*.txt
 netmon-backup-*.sql
+# Pakete gehören ins Release, nicht ins Repo
+zips/
+_to_delete/
