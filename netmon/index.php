@@ -576,6 +576,33 @@ $views[] = ['#tabSettings', 'Einstellungen', 'set'];
 </div>
 
 <?php if ($admin): ?>
+<!-- Gerät löschen oder auf einen neuen Eintrag übertragen -->
+<div class="modal fade" id="delModal" tabindex="-1" aria-labelledby="delModalTitle">
+  <div class="modal-dialog modal-fullscreen-sm-down">
+    <form class="modal-content" id="delForm" novalidate>
+      <div class="modal-header"><h2 class="modal-title fs-4" id="delModalTitle">Gerät löschen</h2>
+        <button type="button" class="btn-close" data-bs-dismiss="modal" aria-label="Schließen"></button></div>
+      <div class="modal-body">
+        <div id="delInfo" class="small"></div>
+        <div class="mt-3 p-3 rounded border" id="delMoveBox">
+          <div class="fw-semibold mb-1">Neue MAC-Adresse? Lieber übertragen</div>
+          <p class="small text-body-secondary mb-2">Hat das Gerät eine neue MAC (anderer LAN-Anschluss, neue Netzwerkkarte, Reset) und steht schon als
+            neuer Eintrag in der Liste, dann zieht netmon alles dorthin um: Name, Ort, Notizen, Platten-Abfrage, Platten mit Verlauf,
+            Ereignisse und Zuordnungen. Was beim neuen Eintrag schon gesetzt ist, bleibt. Danach wird der alte Eintrag gelöscht.</p>
+          <label class="form-label small-label" for="delTo">Übertragen auf</label>
+          <select class="form-select" id="delTo" name="to"></select>
+        </div>
+        <div class="text-danger small mt-2" id="delError"></div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-outline-danger me-auto" id="delOnly">Nur löschen</button>
+        <button type="button" class="btn btn-ghost" data-bs-dismiss="modal">Abbrechen</button>
+        <button type="submit" class="btn btn-accent" id="delMove">Übertragen</button>
+      </div>
+    </form>
+  </div>
+</div>
+
 <!-- Bereich -->
 <div class="modal fade" id="zoneModal" tabindex="-1" aria-labelledby="zoneModalTitle">
   <div class="modal-dialog modal-fullscreen-sm-down">

@@ -79,8 +79,15 @@ const NETMON_SQL_V14 = [
         CONSTRAINT fk_svd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE) ENGINE=InnoDB',
 ];
 
+// Version 16: Platte ohne Gerät erlaubt – wird ein Gerät gelöscht, bleiben seine Platten samt Verlauf (gleich lautend in sql/migrate-v16.sql)
+const NETMON_SQL_V16 = [
+    'ALTER TABLE smart_disks DROP FOREIGN KEY IF EXISTS fk_sd_dev',
+    'ALTER TABLE smart_disks MODIFY device_id INT UNSIGNED NULL',
+    'ALTER TABLE smart_disks ADD CONSTRAINT fk_sd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE SET NULL',
+];
+
 // Datenbank automatisch auf den aktuellen Stand bringen (neue Spalten), einmal pro Version
-const NETMON_SCHEMA = 15;
+const NETMON_SCHEMA = 16;
 
 function netmon_upgrade(PDO $db): void
 {
@@ -211,6 +218,12 @@ function netmon_upgrade(PDO $db): void
         // Belegung je Tag: auch der freie Platz (für Prozent und Grenze im Diagramm)
         if (!$db->query("SHOW COLUMNS FROM smart_volume_days LIKE 'avail'")->fetch()) {
             $db->exec('ALTER TABLE smart_volume_days ADD COLUMN avail BIGINT UNSIGNED NULL AFTER used');
+        }
+    }
+    // Version 16: Platten überleben das Löschen ihres Geräts (stehen dann als ausgemustert „ohne Gerät“ da)
+    if ($v < 16) {
+        foreach (NETMON_SQL_V16 as $sql) {
+            $db->exec($sql);
         }
     }
     netmon_set($db, 'schema_version', NETMON_SCHEMA);

@@ -207,7 +207,7 @@ CREATE TABLE dev_metrics (
 -- Festplatten (SMART): eine Zeile je Platte, erkannt an Modell + Seriennummer
 CREATE TABLE IF NOT EXISTS smart_disks (
   id          INT UNSIGNED AUTO_INCREMENT PRIMARY KEY,
-  device_id   INT UNSIGNED NOT NULL,
+  device_id   INT UNSIGNED NULL,                -- NULL: Gerät wurde gelöscht, Platte steht als ausgemustert da
   ident       VARCHAR(160) NOT NULL UNIQUE,
   serial      VARCHAR(64)  NULL,
   model       VARCHAR(96)  NULL,
@@ -229,7 +229,7 @@ CREATE TABLE IF NOT EXISTS smart_disks (
   last_seen   DATETIME     NOT NULL,
   last_read   DATETIME     NULL,
   INDEX idx_dev (device_id),
-  CONSTRAINT fk_sd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE CASCADE
+  CONSTRAINT fk_sd_dev FOREIGN KEY (device_id) REFERENCES devices(id) ON DELETE SET NULL
 ) ENGINE=InnoDB;
 
 -- Festplatten: Messwerte je Meldung des Agenten

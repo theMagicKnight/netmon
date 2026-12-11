@@ -1,5 +1,22 @@
 # Changelog
 
+## 1.22.1 – 2026-12-11
+
+- **Übertragen statt Löschen:** Hat ein Gerät eine neue MAC (anderer LAN-Anschluss, neue Netzwerkkarte, Reset), steht
+  es als neuer Eintrag da. Beim alten Eintrag auf „Löschen“ und dann **Übertragen auf** den neuen: netmon zieht Name,
+  Typ, Raum, Notizen, Hängt an, Treiber-Zugang, Platten-Abfrage (Agent/SSH), Platten mit Verlauf, Belegungsverlauf,
+  Ereignisse, angehängte Geräte, Schnellzugriff und Kabel-Ansicht um. Beim neuen Eintrag schon Gesetztes bleibt.
+  Vorgeschlagen wird der Eintrag mit derselben IP.
+- **Warnung vor dem Löschen:** Der Dialog zeigt, was mit verloren geht (z. B. SSH-Abfrage, Belegungsverlauf,
+  Ereignisse, Geräte, die daran hängen).
+- **Platten überleben das Löschen ihres Geräts:** Sie bleiben mit ihrem Verlauf als ausgemustert stehen (Gruppe
+  „ohne Gerät (gelöscht)“). Meldet sich eine davon an einem anderen Gerät (gleiches Modell + Seriennummer), hängt
+  netmon sie dort samt Verlauf wieder an und schreibt das Ereignis „Platte wieder da“.
+  Anlass: Beim Umziehen der NAS auf eine neue MAC waren SSH-Abfrage und Plattenverlauf mitgelöscht worden.
+- Löschen und Übertragen räumen Schnellzugriff, Kabel-Ansicht und Internet-Sperre mit auf.
+- Datenbank Version 16 (`smart_disks.device_id` darf leer sein), wird automatisch ergänzt; `sql/migrate-v16.sql` zum
+  Einspielen von Hand.
+
 ## 1.22.0 – 2026-12-01
 
 - **Platten per SSH abfragen (für NAS):** Neben dem Agenten gibt es jetzt einen zweiten Weg. netmon meldet sich stündlich

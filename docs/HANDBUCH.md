@@ -204,6 +204,20 @@ Klick auf ein Gerät öffnet den Dialog:
 - Bei **Routern und Access Points**, die schalten können (Speedport mit Gerätepasswort, TP-Link Archer/Deco):
   Knöpfe für WLAN, Gäste-WLAN (TP-Link auch IoT-Netz), neu verbinden (Speedport) und neu starten.
 - **Einstellungen:** Name, Typ, Raum, Hängt an, Port, Notizen, Treiber, Passwort, Uplink-Port, Analyse-Paket.
+- **Löschen** (nur bei Geräten, die offline sind): netmon zeigt vorher, was mit verloren geht – Platten-Abfrage,
+  Zugang zur Weboberfläche, Belegungsverlauf, Ereignisse, Geräte, die daran hängen.
+
+**Neue MAC-Adresse – Übertragen statt Löschen.** Netmon erkennt Geräte an der MAC. Steckt das Kabel an einem anderen
+LAN-Anschluss (z. B. bei einer NAS mit zwei Buchsen), bekommt ein Gerät eine neue Netzwerkkarte oder nach einem Reset
+eine neue MAC, steht es als **neuer Eintrag** in der Liste und der alte ist offline. Dann beim alten Eintrag auf
+**Löschen** und im Dialog unter **Übertragen auf** den neuen wählen (netmon schlägt den Eintrag mit derselben IP vor).
+netmon zieht Name, Typ, Raum, Notizen, Hängt an, Treiber-Zugang, Platten-Abfrage (Agent oder SSH), die Platten mit
+ihrem Verlauf, den Belegungsverlauf, die Ereignisse und die Geräte, die daran hängen, auf den neuen Eintrag um.
+Was beim neuen Eintrag schon eingetragen ist, bleibt. Erst dann wird der alte gelöscht.
+
+**Nur löschen:** Platten des Geräts bleiben mit ihrem Verlauf als *ausgemustert* erhalten (Reiter Platten →
+Ausgemusterte → „ohne Gerät (gelöscht)“). Meldet sich eine davon später an einem anderen Gerät – gleiches Modell und
+gleiche Seriennummer –, hängt netmon sie dort mit ihrem ganzen Verlauf wieder an.
 
 | Switch mit Port-Liste | Verkehr eines Switches | Access Point |
 |---|---|---|
@@ -554,6 +568,8 @@ Ein Klick auf eine Platte öffnet ihren Dialog:
 - einen **eigenen Namen** (z. B. „Backup links“), damit du Platten im selben Gerät auseinanderhältst,
 - den Schalter **Ausgemustert** für ausgebaute Platten: ausgeblendet, keine Warnungen mehr, der Verlauf bleibt.
   Meldet das Gerät sie wieder, bleibt sie ausgemustert, bis du den Schalter zurücknimmst.
+  Ausnahme: Platten eines **gelöschten Geräts** (Gruppe „ohne Gerät“) werden automatisch wieder aktiv, sobald sie sich
+  an einem anderen Gerät melden – mit ihrem Verlauf (siehe [5.2](#52-gerätedialog)).
 
 ### 8.6 Belegung
 
@@ -801,7 +817,7 @@ install.sh                 Installation/Update
 docs/                      Handbuch, Bilder
 ```
 
-### 14.3 Datenbank (Version 15)
+### 14.3 Datenbank (Version 16)
 
 | Tabelle | Inhalt |
 |---|---|
@@ -818,7 +834,7 @@ docs/                      Handbuch, Bilder
 | `ap_history` | CPU, Speicher, Clients je AP und Minute |
 | `login_fails` | fehlgeschlagene Anmeldungen je IP (Login-Sperre) |
 | `dev_metrics` | Router-Messwerte je Minute (DSL, Internet) |
-| `smart_disks` | Festplatten (Modell, Seriennummer, Ampel, Attribute, Startwerte, Name, ausgemustert) |
+| `smart_disks` | Festplatten (Modell, Seriennummer, Ampel, Attribute, Startwerte, Name, ausgemustert); `device_id` leer, wenn das Gerät gelöscht wurde |
 | `smart_readings` | Festplatten-Werte je Meldung (Temperatur, Betriebsstunden, Fehlerzähler) |
 | `smart_volumes` | Belegung je Dateisystem (aktuell) mit Zuordnung zur Platte |
 | `smart_volume_days` | Belegung je Dateisystem und Tag (für Zuwachs und Prognose) |

@@ -4,7 +4,8 @@
 // Schreiben (POST, JSON + Header X-CSRF-Token):
 //   save_device*, delete_device*, save_settings*, save_zone*, delete_zone*,
 //   save_user*, delete_user*, run_now*, change_password,
-//   smart_agent*, smart_agent_remove*, smart_ssh_save*, smart_disk_save*, smart_disk_delete*
+//   smart_agent*, smart_agent_remove*, smart_ssh_save*, smart_disk_save*, smart_disk_delete*, transfer_device*
+// Lesen nur für Admins: delete_info (was beim Löschen verloren ginge, Vorschlag zum Übertragen)
 // * nur für Admins
 
 declare(strict_types=1);
@@ -41,6 +42,8 @@ try {
         'users'           => admin() ?? usersGet(),
         'save_device'     => admin() ?? saveDevice(body()),
         'delete_device'   => admin() ?? deleteDevice(body()),
+        'delete_info'     => admin() ?? deleteInfo((int) ($_GET['id'] ?? 0)),
+        'transfer_device' => admin() ?? transferDevice(body()),
         'create_device'   => admin() ?? createDevice(body()),
         'save_room_layout'=> admin() ?? saveRoomLayout(body()),
         'save_rack_layout'=> admin() ?? saveRackLayout(body()),
@@ -1207,8 +1210,194 @@ function deleteDevice(array $in): array
     if ($id <= 0) {
         throw new InvalidArgumentException('Gerät fehlt');
     }
-    db()->prepare('DELETE FROM devices WHERE id = ?')->execute([$id]);
-    return ['ok' => true];
+    $db = db();
+    $db->beginTransaction();
+    // Platten bleiben mit ihrem Verlauf als ausgemustert stehen („ohne Gerät“); taucht eine an einem anderen
+    // Gerät wieder auf (gleiches Modell + Seriennummer), holt netmon sie dort mitsamt Verlauf zurück
+    $st = $db->prepare('UPDATE smart_disks SET retired = 1 WHERE device_id = ?');
+    $st->execute([$id]);
+    $kept = $st->rowCount();
+    $db->prepare('DELETE FROM devices WHERE id = ?')->execute([$id]);
+    $db->commit();
+    deviceSettingsRemap($id, null);
+    return ['ok' => true, 'disksKept' => $kept];
+}
+
+// Was hängt an einem Gerät? Für die Warnung vor dem Löschen und für „Übertragen auf …“
+function deleteInfo(int $id): array
+{
+    $db = db();
+    $st = $db->prepare('SELECT id, name, hostname, vendor, mac, INET_NTOA(ip) AS ip, device_type, location, notes, parent_id, sw_driver,
+                               COALESCE(LENGTH(sw_pass), 0) > 0 AS sw_pass, smart_key IS NOT NULL AS agent, smart_ssh_user IS NOT NULL AS ssh
+                          FROM devices WHERE id = ?');
+    $st->execute([$id]);
+    $d = $st->fetch();
+    if (!$d) {
+        throw new InvalidArgumentException('Gerät nicht gefunden');
+    }
+    $n = function (string $sql) use ($db, $id): int {
+        $q = $db->prepare($sql);
+        $q->execute([$id]);
+        return (int) $q->fetchColumn();
+    };
+    $lose = [];
+    if ($d['ssh']) {
+        $lose[] = 'SSH-Abfrage der Platten (Benutzer, Passwort)';
+    } elseif ($d['agent']) {
+        $lose[] = 'Schlüssel des Platten-Agenten (müsste neu eingerichtet werden)';
+    }
+    if ($d['sw_pass'] || $d['sw_driver']) {
+        $lose[] = 'Zugang zur Weboberfläche (Port-Abfrage)';
+    }
+    if ($c = $n('SELECT COUNT(DISTINCT mount) FROM smart_volume_days WHERE device_id = ?')) {
+        $lose[] = "Belegungsverlauf von $c Dateisystem" . ($c === 1 ? '' : 'en');
+    }
+    if ($c = $n('SELECT COUNT(*) FROM device_events WHERE device_id = ?')) {
+        $lose[] = "$c Ereignis" . ($c === 1 ? '' : 'se');
+    }
+    if ($c = $n('SELECT COUNT(*) FROM devices WHERE parent_id = ?')) {
+        $lose[] = "Zuordnung von $c Gerät" . ($c === 1 ? '' : 'en') . ', die an diesem hängen';
+    }
+    $disks = $n('SELECT COUNT(*) FROM smart_disks WHERE device_id = ?');
+
+    // Wohin übertragen? Vorschlag: gleicher Hersteller/Hostname, gleiche letzte IP, neuer als das alte Gerät
+    $cands = [];
+    foreach ($db->query('SELECT id, name, hostname, vendor, mac, INET_NTOA(ip) AS ip, is_online, first_seen,
+                                smart_key IS NOT NULL OR smart_ssh_user IS NOT NULL AS has_smart
+                           FROM devices WHERE is_virtual = 0 ORDER BY ip') as $r) {
+        if ((int) $r['id'] === $id) {
+            continue;
+        }
+        $score = ($r['ip'] && $r['ip'] === $d['ip'] ? 4 : 0)
+               + ($r['hostname'] && $r['hostname'] === $d['hostname'] ? 3 : 0)
+               + ($r['vendor'] && $r['vendor'] === $d['vendor'] ? 1 : 0)
+               + ((int) $r['is_online'] ? 1 : 0);
+        $cands[] = ['id' => (int) $r['id'], 'label' => displayName($r) . ' (' . ($r['ip'] ?: 'ohne IP') . ($r['mac'] ? ' · ' . $r['mac'] : '') . ')',
+                    'online' => (bool) $r['is_online'], 'score' => $score, 'hasSmart' => (bool) $r['has_smart']];
+    }
+    usort($cands, fn($a, $b) => $b['score'] <=> $a['score'] ?: strnatcmp($a['label'], $b['label']));
+    return [
+        'id' => (int) $d['id'], 'label' => displayName($d), 'ip' => $d['ip'], 'mac' => $d['mac'],
+        'disks' => $disks, 'lose' => $lose,
+        'suggest' => $cands && $cands[0]['score'] >= 4 ? $cands[0]['id'] : null,
+        'candidates' => $cands,
+    ];
+}
+
+// Alles von einem alten Geräteeintrag auf einen neuen übertragen (z. B. neue MAC nach Tausch der Netzwerkkarte
+// oder anderem LAN-Anschluss) und den alten danach löschen. Beim neuen Eintrag bereits Gesetztes bleibt.
+function transferDevice(array $in): array
+{
+    $from = (int) ($in['from'] ?? 0);
+    $to = (int) ($in['to'] ?? 0);
+    if ($from <= 0 || $to <= 0 || $from === $to) {
+        throw new InvalidArgumentException('Bitte das Gerät wählen, auf das übertragen werden soll');
+    }
+    $db = db();
+    $st = $db->prepare('SELECT * FROM devices WHERE id = ?');
+    $st->execute([$from]);
+    $old = $st->fetch();
+    $st->execute([$to]);
+    $new = $st->fetch();
+    if (!$old || !$new) {
+        throw new InvalidArgumentException('Gerät nicht gefunden');
+    }
+    $db->beginTransaction();
+    try {
+        // Eigenschaften: nur übernehmen, was beim neuen Eintrag noch leer ist
+        $set = [];
+        foreach (['name', 'location', 'device_type', 'port', 'notes'] as $c) {
+            if (($new[$c] === null || $new[$c] === '') && $old[$c] !== null && $old[$c] !== '') {
+                $set[$c] = $old[$c];
+            }
+        }
+        if ($new['parent_id'] === null && $old['parent_id'] !== null && (int) $old['parent_id'] !== $to) {
+            $set['parent_id'] = $old['parent_id'];
+        }
+        if ($new['sw_driver'] === null && $new['sw_pass'] === null && ($old['sw_driver'] !== null || $old['sw_pass'] !== null)) {
+            foreach (['sw_driver', 'sw_user', 'sw_pass', 'sw_uplink', 'sw_info'] as $c) {
+                $set[$c] = $old[$c];
+            }
+        }
+        $smartMoved = false;
+        if ($new['smart_key'] === null && $new['smart_ssh_user'] === null && ($old['smart_key'] !== null || $old['smart_ssh_user'] !== null)) {
+            foreach (['smart_key', 'smart_push', 'smart_agent', 'smart_ssh_user', 'smart_ssh_pass', 'smart_ssh_port',
+                      'smart_ssh_hostkey', 'smart_ssh_try', 'smart_ssh_err'] as $c) {
+                $set[$c] = $old[$c];
+            }
+            // Schlüssel ist eindeutig: erst beim alten Eintrag freigeben
+            $db->prepare('UPDATE devices SET smart_key = NULL WHERE id = ?')->execute([$from]);
+            $smartMoved = true;
+        }
+        if ($set) {
+            $cols = implode(', ', array_map(fn($c) => "$c = ?", array_keys($set)));
+            $db->prepare("UPDATE devices SET $cols WHERE id = ?")->execute([...array_values($set), $to]);
+        }
+
+        // Verweise und Verläufe umhängen (IGNORE: was der neue Eintrag schon für denselben Zeitpunkt hat, bleibt)
+        $move = fn(string $sql) => $db->prepare($sql)->execute([$to, $from]);
+        $move('UPDATE devices SET parent_id = ? WHERE parent_id = ?');
+        $db->prepare('UPDATE devices SET parent_id = NULL WHERE id = ? AND parent_id = id')->execute([$to]);
+        $move('UPDATE zones SET parent_device_id = ? WHERE parent_device_id = ?');
+        $move('UPDATE smart_disks SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE IGNORE smart_volumes SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE IGNORE smart_volume_days SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE device_events SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE IGNORE dev_metrics SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE IGNORE port_history SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE IGNORE ap_history SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE IGNORE switch_ports SET device_id = ? WHERE device_id = ?');
+        $move('UPDATE wifi_clients SET ap_id = ? WHERE ap_id = ?');
+        $db->prepare('DELETE FROM devices WHERE id = ?')->execute([$from]);
+        $db->commit();
+    } catch (Throwable $e) {
+        $db->rollBack();
+        throw $e;
+    }
+    deviceSettingsRemap($from, $to);
+    $disks = $db->prepare('SELECT COUNT(*) FROM smart_disks WHERE device_id = ?');
+    $disks->execute([$to]);
+    return ['ok' => true, 'to' => $to, 'disks' => (int) $disks->fetchColumn(), 'smart' => $smartMoved];
+}
+
+// Einstellungen, die Geräte-IDs enthalten: auf das neue Gerät umschreiben ($to) oder entfernen ($to = null)
+function deviceSettingsRemap(int $from, ?int $to): void
+{
+    $s = settings(true);
+    $rack = json_decode((string) $s['rack_layout'], true);
+    if (is_array($rack) && isset($rack[(string) $from])) {
+        if ($to !== null && !isset($rack[(string) $to])) {
+            $rack[(string) $to] = $rack[(string) $from];
+        }
+        unset($rack[(string) $from]);
+        netmon_set(db(), 'rack_layout', $rack ? json_encode($rack) : '');
+    }
+    $wan = json_decode((string) $s['wan_blocked'], true);
+    if (is_array($wan) && isset($wan[$from])) {
+        if ($to !== null) {
+            $wan[$to] = $wan[$from];
+        }
+        unset($wan[$from]);
+        netmon_set(db(), 'wan_blocked', json_encode((object) $wan));
+    }
+    $quick = json_decode((string) $s['quick_ports'], true);
+    if (is_array($quick)) {
+        $out = [];
+        foreach ($quick as $q) {
+            if (is_array($q) && count($q) === 2 && (int) $q[0] === $from) {
+                if ($to === null) {
+                    continue;
+                }
+                $q[0] = $to;
+            }
+            if (!in_array($q, $out, false)) {
+                $out[] = $q;
+            }
+        }
+        if ($out !== $quick) {
+            netmon_set(db(), 'quick_ports', json_encode($out));
+        }
+    }
 }
 
 // ---------------------------------------------------------------
@@ -1228,7 +1417,7 @@ function smartList(): array
                 d.name AS d_name, d.hostname AS d_hostname, d.vendor AS d_vendor, d.mac AS d_mac, INET_NTOA(d.ip) AS d_ip,
                 r.health, r.temp, r.poh, r.realloc, r.pending, r.uncorr, r.crc, r.media_err, r.used_pct, r.spare
            FROM smart_disks sd
-           JOIN devices d ON d.id = sd.device_id
+           LEFT JOIN devices d ON d.id = sd.device_id
            LEFT JOIN smart_readings r ON r.disk_id = sd.id AND r.ts = sd.last_read
           ORDER BY sd.retired, d.ip, sd.dev"
     )->fetchAll();
@@ -1240,8 +1429,9 @@ function smartList(): array
     }
     $int = fn($v) => $v === null ? null : (int) $v;
     $disks = array_map(fn($r) => [
-        'id' => (int) $r['id'], 'deviceId' => (int) $r['device_id'],
-        'host' => displayName(['name' => $r['d_name'], 'hostname' => $r['d_hostname'], 'vendor' => $r['d_vendor'], 'mac' => $r['d_mac']]),
+        'id' => (int) $r['id'], 'deviceId' => (int) $r['device_id'],   // 0: Gerät wurde gelöscht
+        'host' => $r['device_id'] === null ? 'ohne Gerät (gelöscht)'
+            : displayName(['name' => $r['d_name'], 'hostname' => $r['d_hostname'], 'vendor' => $r['d_vendor'], 'mac' => $r['d_mac']]),
         'hostIp' => $r['d_ip'],
         'serial' => $r['serial'], 'model' => $r['model'], 'family' => $r['family'], 'firmware' => $r['firmware'],
         'capacity' => $r['capacity'] !== null ? (int) $r['capacity'] : null, 'protocol' => $r['protocol'], 'dev' => $r['dev'],
@@ -1396,7 +1586,7 @@ function smartDisk(int $id, string $range): array
 {
     $db = db();
     $st = $db->prepare('SELECT sd.*, d.name AS d_name, d.hostname AS d_hostname, d.vendor AS d_vendor, d.mac AS d_mac
-                          FROM smart_disks sd JOIN devices d ON d.id = sd.device_id WHERE sd.id = ?');
+                          FROM smart_disks sd LEFT JOIN devices d ON d.id = sd.device_id WHERE sd.id = ?');
     $st->execute([$id]);
     $d = $st->fetch();
     if (!$d) {
@@ -1418,7 +1608,7 @@ function smartDisk(int $id, string $range): array
         $points[] = array_map(fn($v) => $v === null ? null : (is_numeric($v) ? (int) $v : $v), $r);
     }
     return [
-        'id' => (int) $d['id'], 'host' => displayName(['name' => $d['d_name'], 'hostname' => $d['d_hostname'], 'vendor' => $d['d_vendor'], 'mac' => $d['d_mac']]),
+        'id' => (int) $d['id'], 'host' => $d['device_id'] === null ? 'ohne Gerät (gelöscht)' : displayName(['name' => $d['d_name'], 'hostname' => $d['d_hostname'], 'vendor' => $d['d_vendor'], 'mac' => $d['d_mac']]),
         'range' => $range, 'daily' => $daily, 'points' => $points,
         'attrs' => json_decode((string) ($d['attrs'] ?? '[]'), true) ?: [],
         'baseline' => json_decode((string) ($d['baseline'] ?? 'null'), true),

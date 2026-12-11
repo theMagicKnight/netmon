@@ -2703,16 +2703,55 @@ $('#devForm').addEventListener('submit', async (e) => {
   }
 });
 
+// Löschen: erst zeigen, was mit verloren ginge, und „Übertragen auf …“ anbieten (z. B. NAS mit neuer MAC)
+const delModal = $('#delModal') ? new bootstrap.Modal($('#delModal')) : null;
+let delInfo = null;
+
 $('#devDelete')?.addEventListener('click', async () => {
-  if (!currentDev || !confirm('Gerät samt seiner Ereignisse löschen? Taucht es wieder auf, wird es neu angelegt.')) return;
+  if (!currentDev || !delModal) return;
   try {
-    await post('delete_device', { id: currentDev.id });
-    modal.hide();
-    notify('Gelöscht');
+    delInfo = await api('delete_info', { id: currentDev.id });
+  } catch (err) { $('#devError').textContent = err.message; return; }
+  const i = delInfo;
+  $('#delModalTitle').textContent = `${i.label} löschen?`;
+  const lose = i.lose.length ? `<p class="mb-1">Beim Löschen gehen verloren:</p><ul class="mb-2">${i.lose.map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  const disks = i.disks ? `<p class="mb-2">${i.disks === 1 ? 'Die Platte bleibt' : `Die ${i.disks} Platten bleiben`} mit ihrem Verlauf als
+    <b>ausgemustert</b> erhalten. Meldet sie sich später an einem anderen Gerät, übernimmt netmon sie dort samt Verlauf.</p>` : '';
+  $('#delInfo').innerHTML = `<p class="mb-2"><span class="mono">${esc(i.ip || 'ohne IP')}</span>${i.mac ? ` · <span class="mono">${esc(i.mac)}</span>` : ''}</p>`
+    + (lose || disks ? lose + disks : '<p class="mb-2">Taucht das Gerät wieder auf, wird es neu angelegt.</p>');
+  const sel = $('#delTo');
+  sel.innerHTML = '<option value="">– Gerät wählen –</option>' + i.candidates.map((c) =>
+    `<option value="${c.id}" ${c.id === i.suggest ? 'selected' : ''}>${esc(c.label)}${c.online ? '' : ' · offline'}${c.hasSmart ? ' · hat schon eine Platten-Abfrage' : ''}</option>`).join('');
+  $('#delMove').disabled = !sel.value;
+  $('#delError').textContent = '';
+  modal.hide();
+  delModal.show();
+});
+
+$('#delTo')?.addEventListener('change', (e) => { $('#delMove').disabled = !e.target.value; });
+
+$('#delForm')?.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const to = Number($('#delTo').value);
+  if (!delInfo || !to) return;
+  try {
+    const r = await post('transfer_device', { from: delInfo.id, to });
+    delModal.hide();
+    notify(`Übertragen${r.disks ? ` – ${r.disks} Platte${r.disks === 1 ? '' : 'n'} mit Verlauf` : ''}${r.smart ? ', Platten-Abfrage läuft weiter' : ''}`);
     await refresh(true);
-  } catch (err) {
-    $('#devError').textContent = err.message;
-  }
+    if (diskData) loadDisks().catch(() => {});
+  } catch (err) { $('#delError').textContent = err.message; }
+});
+
+$('#delOnly')?.addEventListener('click', async () => {
+  if (!delInfo) return;
+  try {
+    const r = await post('delete_device', { id: delInfo.id });
+    delModal.hide();
+    notify(r.disksKept ? `Gelöscht – ${r.disksKept} Platte${r.disksKept === 1 ? '' : 'n'} ausgemustert behalten` : 'Gelöscht');
+    await refresh(true);
+    if (diskData) loadDisks().catch(() => {});
+  } catch (err) { $('#delError').textContent = err.message; }
 });
 
 
@@ -2876,8 +2915,9 @@ function diskGroupHtml(g) {
   if (sshBad && LAMP_RANK[lamp] > LAMP_RANK.stale) lamp = 'stale';
   const host = a?.label || disks[0]?.host || 'Gerät';
   const ip = a?.ip || disks[0]?.hostIp || '';
-  const how = a?.mode === 'ssh' ? 'per SSH' : a?.mode === 'push' ? 'Agent' : 'kein Zugang mehr';
-  const last = a?.mode === 'ssh' && a.sshTry ? `abgefragt ${fmtTime(a.sshTry)}` : a?.lastPush ? `gemeldet ${fmtTime(a.lastPush)}` : 'noch keine Meldung';
+  const how = id === 0 ? 'Gerät wurde gelöscht' : a?.mode === 'ssh' ? 'per SSH' : a?.mode === 'push' ? 'Agent' : 'kein Zugang mehr';
+  const last = id === 0 ? 'meldet sich eine Platte an einem anderen Gerät, kommt sie mit Verlauf dorthin'
+    : a?.mode === 'ssh' && a.sshTry ? `abgefragt ${fmtTime(a.sshTry)}` : a?.lastPush ? `gemeldet ${fmtTime(a.lastPush)}` : 'noch keine Meldung';
   const counts = ['bad', 'warn', 'stale'].map((s) => [s, lamps.filter((x) => x === s).length]).filter(([, n]) => n)
     .map(([s, n]) => `<span class="gpill ${s}">${n} ${esc(DISK_STATE[s])}</span>`).join('');
   // die vollsten Dateisysteme des Geräts im Kopf (RAID nur einmal)
@@ -2955,7 +2995,7 @@ function renderDisks() {
   }
   const worst = (g) => Math.min(3, ...g.disks.filter((d) => !d.retired).map((d) => LAMP_RANK[diskLamp(d)]), g.a?.sshErr ? 2 : 3);
   const sorted = [...groups.values()].filter((g) => g.disks.length || (g.a && g.a.mode !== 'none'))
-    .sort((x, y) => worst(x) - worst(y) || ipNum(x.a?.ip || x.disks[0]?.hostIp || '') - ipNum(y.a?.ip || y.disks[0]?.hostIp || ''));
+    .sort((x, y) => (x.id === 0) - (y.id === 0) || worst(x) - worst(y) || ipNum(x.a?.ip || x.disks[0]?.hostIp || '') - ipNum(y.a?.ip || y.disks[0]?.hostIp || ''));
   $('#diskGroups').innerHTML = sorted.map(diskGroupHtml).join('') || diskEmpty();
 }
 

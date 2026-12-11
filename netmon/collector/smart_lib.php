@@ -374,6 +374,12 @@ function smart_store(PDO $db, array $device, array $payload, array $settings): a
             $short = smart_short($disk);
             smart_event($db, $deviceId, 'neue Platte: ' . $short . (preg_match('/\d\s*[GT]B\b/i', $short) ? '' : ' ' . smart_fmt_bytes($p['capacity'])));
         } else {
+            // Platte eines gelöschten Geräts taucht wieder auf: mit ihrem ganzen Verlauf zurückholen
+            if ($disk['device_id'] === null) {
+                $db->prepare('UPDATE smart_disks SET retired = 0 WHERE id = ?')->execute([$disk['id']]);
+                $disk['retired'] = 0;
+                smart_event($db, $deviceId, 'Platte wieder da (Verlauf übernommen): ' . smart_short($disk));
+            }
             // Kopfdaten auffrischen (auch wenn die Platte in einen anderen Rechner gewandert ist)
             $db->prepare('UPDATE smart_disks SET device_id = ?, dev = ?, firmware = COALESCE(?, firmware), family = COALESCE(?, family),
                                  capacity = COALESCE(?, capacity), protocol = COALESCE(?, protocol), rotation = COALESCE(?, rotation),
@@ -537,7 +543,7 @@ function smart_check_stale(PDO $db, array $settings): int
 {
     $h = max(1, (int) $settings['smart_stale_hours']);
     $st = $db->prepare('SELECT device_id, COUNT(*) AS n, MIN(last_seen) AS since FROM smart_disks
-                         WHERE retired = 0 AND stale = 0 AND last_seen < NOW() - INTERVAL ? HOUR GROUP BY device_id');
+                         WHERE retired = 0 AND stale = 0 AND device_id IS NOT NULL AND last_seen < NOW() - INTERVAL ? HOUR GROUP BY device_id');
     $st->execute([$h]);
     $n = 0;
     foreach ($st->fetchAll() as $r) {
