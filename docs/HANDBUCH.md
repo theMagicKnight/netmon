@@ -114,13 +114,15 @@ cd ~/netmon && git pull && sudo bash install.sh
 
 - Daten, Einstellungen und `config.php` bleiben erhalten.
 - Neue Tabellen/Spalten ergänzt netmon selbst (Datenbank-Version steht in `settings.schema_version`).
-- Danach im Browser einmal **Strg + F5**, damit die neue Oberfläche geladen wird.
+- Die Oberfläche holt sich nach einem Update die neuen Dateien von selbst (seit 1.22). Sieht trotzdem etwas alt aus:
+  im Browser einmal **Strg + F5**.
 - Vorher ein Backup schadet nie:
   ```bash
   sudo mysqldump -u root -p netmon > ~/netmon-backup-$(date +%F).sql
   ```
 
-**Mit dem ZIP-Paket statt git:** das ZIP **komplett** über den bisherigen Ordner entpacken, sodass `install.sh`, `sql/`,
+**Mit dem ZIP-Paket statt git:** Jede Version gibt es als ZIP bei den [Releases](https://github.com/theMagicKnight/netmon/releases) auf GitHub
+(unter *Assets*). Das ZIP **komplett** über den bisherigen Ordner entpacken, sodass `install.sh`, `sql/`,
 `docs/` und der Ordner `netmon/` wieder nebeneinander liegen. Nicht nur den Ordner `netmon/` kopieren und nicht seinen
 Inhalt eine Ebene höher – sonst findet `install.sh` die neuen Dateien nicht. Prüfen: `cat VERSION` zeigt die neue Version.
 
@@ -218,6 +220,8 @@ Was beim neuen Eintrag schon eingetragen ist, bleibt. Erst dann wird der alte ge
 **Nur löschen:** Platten des Geräts bleiben mit ihrem Verlauf als *ausgemustert* erhalten (Reiter Platten →
 Ausgemusterte → „ohne Gerät (gelöscht)“). Meldet sich eine davon später an einem anderen Gerät – gleiches Modell und
 gleiche Seriennummer –, hängt netmon sie dort mit ihrem ganzen Verlauf wieder an.
+
+![Löschen oder übertragen](transfer.png)
 
 | Switch mit Port-Liste | Verkehr eines Switches | Access Point |
 |---|---|---|
@@ -561,6 +565,10 @@ Oben wählst du die Ansicht:
 
 **Ausgemusterte** blendet ausgebaute Platten wieder ein.
 
+| Nach Gerät | Platten-Dialog |
+|---|---|
+| ![Platten nach Gerät](disks.png) | ![Platten-Dialog](disk.png) |
+
 Ein Klick auf eine Platte öffnet ihren Dialog:
 
 - den **Verlauf** der Fehlerzähler und der Temperatur und das **Belegungs-Diagramm** (siehe [8.6](#86-belegung)),
@@ -838,6 +846,19 @@ docs/                      Handbuch, Bilder
 | `smart_readings` | Festplatten-Werte je Meldung (Temperatur, Betriebsstunden, Fehlerzähler) |
 | `smart_volumes` | Belegung je Dateisystem (aktuell) mit Zuordnung zur Platte |
 | `smart_volume_days` | Belegung je Dateisystem und Tag (für Zuwachs und Prognose) |
+
+### 14.4 Neue Version veröffentlichen
+
+Für alle, die an netmon selbst arbeiten:
+
+1. Änderungen machen und testen, dabei `VERSION` hochzählen und oben in `CHANGELOG.md` einen Abschnitt anlegen.
+   Ändert sich die Datenbank: `NETMON_SCHEMA` in `collector/settings.php` erhöhen, die Änderung dort einbauen,
+   `sql/schema.sql` anpassen und `sql/migrate-vN.sql` für das Einspielen von Hand dazulegen.
+2. ZIP bauen: alle Dateien aus dem Repo, mit `install.sh`, `sql/`, `docs/`, `VERSION` und `netmon/` nebeneinander
+   (keine `config.php`). Gebaute Pakete liegen lokal in `zips/` – der Ordner steht in `.gitignore` und kommt nicht ins Repo.
+3. Mit GitHub Desktop committen und pushen (der Upload im Browser schafft keine 100 Dateien auf einmal).
+4. Auf GitHub ein Release `vX.Y.Z` anlegen, den Text aus `CHANGELOG.md` übernehmen und das ZIP als Datei anhängen.
+5. Auf dem Server: `cd ~/netmon && git pull && sudo bash install.sh`
 
 ---
 

@@ -23,7 +23,8 @@ Ohne Skript (FTP + phpMyAdmin): [Handbuch, Kapitel 2](docs/HANDBUCH.md#2-install
 cd ~/netmon && git pull && sudo bash install.sh
 ```
 
-Daten und `config.php` bleiben erhalten. Danach im Browser **Strg + F5**.
+Daten und `config.php` bleiben erhalten. Ohne git: das ZIP der neuen Version bei den [Releases](https://github.com/theMagicKnight/netmon/releases)
+laden, komplett über den alten Ordner entpacken und darin `sudo bash install.sh` starten.
 
 ## Wo steht was im Handbuch?
 

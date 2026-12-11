@@ -92,6 +92,9 @@ upgraded automatically:
 cd ~/netmon && git pull && sudo bash install.sh
 ```
 
+Without git: download the ZIP of a version from [Releases](https://github.com/theMagicKnight/netmon/releases), unpack it over the old folder and run
+`sudo bash install.sh` inside.
+
 Manual install (FTP + phpMyAdmin) and full documentation (German): see [docs/HANDBUCH.md](docs/HANDBUCH.md).
 
 ## Layout
